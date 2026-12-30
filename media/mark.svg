@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 52 40" fill="#6841df">
+  <g id="brandmark">
+    <path d="M4 11a2 2 0 0 1 2-2h16l-3 4H6a2 2 0 0 1-2-2Zm-4 9a2 2 0 0 1 2-2h16v4H2a2 2 0 0 1-2-2Zm5 9a2 2 0 0 1 2-2h12l3 4H7a2 2 0 0 1-2-2Z"/>
+    <g transform="rotate(32 32 20)">
+      <circle cx="32" cy="20" r="18"/>
+      <path fill="none" stroke="white" stroke-width="2.15" d="M32 2v36M14 20h36M21 5.8q13 14.2 0 28.4M43 5.8q-13 14.2 0 28.4"/>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="referrer" content="no-referrer">
+  <title>CourtLog · NBA Game Logs</title>
+  <link rel="icon" href="media/mark.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg aria-hidden="true" class="icons" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="10.7" cy="10.7" r="7.4"/><path d="m16.3 16.3 4.6 4.6"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+  <symbol id="x" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.6 7.4M3 4.8V11h5.8M12 7v5l3.5 2.2"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="question" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.25"/><path d="M9.4 9.4a2.7 2.7 0 1 1 4.1 2.3c-1.3.8-1.5 1.3-1.5 2.2M12 17h.01"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4c0 1 .7 1.5 1.5 1.5h13c.8 0 1.5-.5 1.5-1.5v-4"/></symbol>
+  <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14-4L3 10m0-6v6h6m-5 3a8 8 0 0 0 14 4l3-3m0 6v-6h-6"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+  <symbol id="calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="16" rx="2"/><path d="M7.5 3v4m9-4v4m-13 3h17"/></symbol>
+  <symbol id="sort" viewBox="0 0 24 24"><path d="M12 20V4m-6 6 6-6 6 6"/></symbol>
+</svg>
+<header class="top">
+  <div class="shell nav">
+    <button class="brand" id="home" aria-label="CourtLog home">
+      <svg viewBox="0 0 52 40" width="51" height="40" aria-hidden="true">  <g id="brandmark">
+    <path d="M4 11a2 2 0 0 1 2-2h16l-3 4H6a2 2 0 0 1-2-2Zm-4 9a2 2 0 0 1 2-2h16v4H2a2 2 0 0 1-2-2Zm5 9a2 2 0 0 1 2-2h12l3 4H7a2 2 0 0 1-2-2Z"/>
+    <g transform="rotate(32 32 20)">
+      <circle cx="32" cy="20" r="18"/>
+      <path fill="none" stroke="white" stroke-width="2.15" d="M32 2v36M14 20h36M21 5.8q13 14.2 0 28.4M43 5.8q-13 14.2 0 28.4"/>
+    </g>
+  </g>
+</svg>CourtLog
+    </button>
+    <form id="query" role="search" autocomplete="off">
+      <svg class="ic lens"><use href="#search"/></svg>
+      <input aria-label="Search NBA game logs" role="combobox" aria-autocomplete="list" aria-controls="suggestions" aria-expanded="false" spellcheck="false" id="input" placeholder="Search a player and number of games" value="Luka Doncic stats last 50 games" enterkeyhint="search">
+      <button type="button" id="clear" class="plain" aria-label="Clear search"><svg class="ic"><use href="#x"/></svg></button>
+      <button class="submit" aria-label="Search" type="submit"><svg class="ic"><use href="#arrow"/></svg></button>
+      <div id="suggestions" class="popup" role="listbox" hidden></div>
+    </form>
+    <div class="nav-actions">
+      <div class="menu-host">
+        <button class="plain" id="history" aria-label="Search history" aria-expanded="false" aria-controls="recent">
+          <svg class="ic"><use href="#clock"/></svg><span>History</span><svg class="ic tiny"><use href="#down"/></svg>
+        </button>
+        <div class="popup" id="recent" hidden></div>
+      </div>
+      <span class="divider"></span>
+      <button class="plain" id="help" title="Help and data updates" aria-label="Help and data updates"><svg class="ic"><use href="#question"/></svg></button>
+    </div>
+  </div>
+</header>
+
+<main class="shell">
+  <p id="status" aria-live="polite">Loading NBA stats…</p>
+  <div id="results" hidden>
+    <section class="profile" aria-label="Player averages">
+      <svg class="pattern" viewBox="0 0 1360 178" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <defs>
+          <pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse"><circle fill="white" cx="3" cy="3" r=".95"/></pattern>
+          <linearGradient id="fade"><stop stop-color="white"/><stop offset=".98" stop-color="black"/></linearGradient>
+          <mask id="mesh"><path fill="url(#fade)" d="M0 0h480v178H0z"/></mask>
+        </defs>
+        <rect width="480" height="178" fill="url(#dots)" mask="url(#mesh)" opacity=".26"/>
+        <g transform="rotate(-26 1255 65)" stroke="#fff" stroke-width="2" fill="none" opacity=".095">
+          <path d="M1360 -355h-645v770h645zM1360 -63h-250v256h250M1360 -226h-115a312 312 0 0 0 0 582h115"/>
+          <circle cx="1110" cy="65" r="88"/><circle cx="714" cy="65" r="95"/>
+          <path d="M1300 24a41 41 0 0 0 0 82M1317 25v80"/><circle cx="1301" cy="65" r="12"/>
+        </g>
+      </svg>
+      <div class="portrait">
+        <svg viewBox="0 0 295 180" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M-35 180 108 -12h80L45 180ZM130 180 275 -12h19L150 180Z" fill="#fff" opacity=".08"/>
+          <path d="M-18 180 113 0h23L5 180ZM13 180 144 0h6L19 180Z" fill="var(--stripe)"/>
+          <path d="M-48 180 83 0h9L-39 180Zm197 0L280 0h2L151 180Z" fill="#fff" opacity=".25"/>
+        </svg>
+        <div id="headshot"></div>
+      </div>
+      <div class="bio">
+        <div class="eyebrow" id="scope"></div>
+        <h1 id="player"></h1>
+        <div id="team"></div>
+      </div>
+      <div class="metrics" id="metrics"></div>
+    </section>
+
+    <section class="log" aria-labelledby="logTitle">
+      <div class="toolbar">
+        <div class="heading"><h2 id="logTitle">Game Log</h2><span id="dates"></span></div>
+        <div class="controls">
+          <div class="menu-host">
+            <button id="season" class="control" aria-expanded="false" aria-controls="typeList"><span>Regular season</span><svg class="ic tiny"><use href="#down"/></svg></button>
+            <div class="popup" id="typeList" hidden></div>
+          </div>
+          <div class="menu-host">
+            <button id="range" class="control" aria-expanded="false" aria-controls="ranges"><svg class="ic calendar"><use href="#calendar"/></svg><span>Last 50 games</span><svg class="ic tiny"><use href="#down"/></svg></button>
+            <div class="popup" id="ranges" hidden></div>
+          </div>
+          <button class="control" id="export" title="Export CSV" aria-label="Export CSV"><svg class="ic"><use href="#download"/></svg><span>Export CSV</span></button>
+        </div>
+      </div>
+      <div id="notice" hidden></div>
+      <div id="tableArea">
+        <div id="sticky">
+          <div id="columns"></div>
+          <button class="round" id="left" aria-label="Scroll left" hidden><svg class="ic"><use href="#down"/></svg></button>
+          <button class="round" id="right" aria-label="Scroll right"><svg class="ic"><use href="#down"/></svg></button>
+        </div>
+        <div class="edge">
+          <div id="viewport" tabindex="0" aria-label="Scrollable game log">
+            <table>
+              <thead id="accessible"></thead>
+              <tbody id="rows"></tbody>
+              <tfoot id="summary"></tfoot>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+    <footer>
+      <button id="dataInfo"><svg class="ic"><use href="#refresh"/></svg><span id="asOf"></span></button>
+      <button id="toTop">Back to top<svg class="ic"><use href="#sort"/></svg></button>
+    </footer>
+  </div>
+</main>
+<dialog id="about">
+  <div class="dialog-head"><h2>Using CourtLog</h2><button class="plain" aria-label="Close" id="close"><svg class="ic"><use href="#x"/></svg></button></div>
+  <p>Enter an NBA player and any game count, or type “career” for every available appearance.</p>
+  <div id="examples"></div>
+  <p>Games start with the oldest in your selection. Click a column to sort or scroll sideways for more stats. Counts exclude games the player sat out, exhibitions, play-ins and NBA Cup finals.</p>
+  <p>Percentages use combined attempts. A dash means a stat was unavailable or there were no attempts. Older seasons can have missing games or stats.</p>
+  <div class="data-head"><h3>NBA game data</h3><span id="coverage"></span></div>
+  <p>From <a href="https://www.kaggle.com/datasets/eoinamoore/historical-nba-data-and-player-box-scores" target="_blank" rel="noopener">Eoin Moore’s public NBA dataset</a>. Searches run on this device. CourtLog checks for new games when online. The saved games work offline.</p>
+  <button id="refreshData" class="control"><svg class="ic"><use href="#refresh"/></svg>Check for updates</button>
+  <p id="updateStatus" role="status"></p>
+</dialog>
+<script src="stats.js"></script>
+<script src="archive.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

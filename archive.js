@@ -1,0 +1,153 @@
+// The standalone build embeds the same archive, fonts and artwork as the hosted app.
+const Archive = (() => {
+  const embedded = document.getElementById('archive');
+  const bundle = embedded && JSON.parse(embedded.textContent);
+  const chunks = new Map(), urls = new Map();
+  const source = 'https://www.kaggle.com/api/v1/datasets/download/eoinamoore/historical-nba-data-and-player-box-scores/PlayerStatistics.csv';
+  let meta, players, delta, database, pictures;
+  const bytes = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  function asset(path) {
+    if (!bundle) return path;
+    if (!urls.has(path)) {
+      const mime = path.endsWith('.svg') ? 'image/svg+xml' : 'image/png';
+      urls.set(path, URL.createObjectURL(new Blob([bytes(bundle.assets[path])], {type:mime})));
+    }
+    return urls.get(path);
+  }
+  function photo(id) {
+    return pictures.has(id) ? asset('media/players/'+id+'.png') :
+      'https://cdn.nba.com/headshots/nba/latest/260x190/'+id+'.png';
+  }
+  function logo(index) {
+    return index < 30 ? asset('media/teams/'+meta.teams[index][0]+'.svg') : '';
+  }
+  async function json(url) {
+    const response = await fetch(url);
+    if (!response.ok) throw Error('Missing data file');
+    return response.json();
+  }
+  async function games(id) {
+    const key = id % meta.parts;
+    if (!chunks.has(key)) chunks.set(key, bundle ? bundle.logs : json('data/'+key+'.json'));
+    let group;
+    try { group = await chunks.get(key); }
+    catch (error) { chunks.delete(key); throw error; }
+    let rows = [];
+    if (group[id]) {
+      const stream = new Blob([bytes(group[id])]).stream().pipeThrough(new DecompressionStream('gzip'));
+      rows = await new Response(stream).json();
+    }
+    if (delta.logs[id]) {
+      const merged = new Map(rows.map(row=>[row[1],row]));
+      for (const row of delta.logs[id]) merged.set(row[1], row);
+      rows = [...merged.values()].sort((a,b)=>a[0]-b[0]);
+    }
+    return rows;
+  }
+  function dbRequest(request) {
+    return new Promise((resolve,reject)=>{
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+  async function init() {
+    meta = bundle ? bundle.meta : await json('data/index.json');
+    pictures = new Set(bundle ? bundle.pictures : await json('media/photos.json'));
+    delta = {through:meta.through, logs:{}, names:{}, checked:0};
+    try {
+      const request = indexedDB.open('courtlog',1);
+      request.onupgradeneeded = () => request.result.createObjectStore('updates');
+      database = await dbRequest(request);
+      const cached = await dbRequest(database.transaction('updates').objectStore('updates').get(meta.through));
+      if (cached) delta = cached;
+    } catch { /* Private browsing can deny storage. The archive still works. */ }
+    roster();
+  }
+  function roster() {
+    const byId = new Map(meta.players.map(row => [row[0], Stats.player(row)]));
+    for (const [id, rows] of Object.entries(delta.logs)) {
+      const last = rows.at(-1);
+      const p = byId.get(+id) || Stats.player([+id,delta.names[id],last[2],'','',rows[0][0],last[0],0,'']);
+      p.last = last[0]; p.team = last[2]; p.count += rows.length;
+      byId.set(+id,p);
+    }
+    players = [...byId.values()];
+  }
+
+  // Only the newest, complete dates are needed. The public file is ordered newest first.
+  // Handle quoted fields (including embedded commas in comments), never evaluate source text.
+  function fields(line) {
+    if (!line.includes('"')) return line.split(',');
+    const values = [];
+    let quoted = false, field = '';
+    for (let i=0; i<line.length; i++) {
+      const c = line[i];
+      if (c==='"') {
+        if (quoted && line[i+1]==='"') { field+='"'; i++; }
+        else quoted = !quoted;
+      } else if (!quoted && c===',') { values.push(field); field=''; }
+      else field+=c;
+    }
+    values.push(field);
+    return values;
+  }
+  function parseNew(text, since) {
+    const lines = text.split(/\r?\n/);
+    const header = fields(lines.shift());
+    if (header[2]!=='personId' || header[15]!=='numMinutes' || header[34]!=='plusMinusPoints')
+      throw Error('The data provider did not return the expected file.');
+    lines.pop(); // The last line may be cut short by the byte range.
+    const logs = {}, names = {};
+    let through = since;
+    for (const line of lines) {
+      if (!line) continue;
+      const row = fields(line);
+      const id = +row[2], game = +row[3], date = Number(row[4]?.slice(0,10).replaceAll('-',''));
+      if (!(date > 20000000 && date < 30000000)) throw Error('Unexpected date in update.');
+      if (date <= since) return {logs,names,through};
+      if (![2,4].includes(Math.floor(game/1e7))) continue;
+      const stats = [16,31,17,19,18,21,20,24,23,27,26,30,29,33,32,34].map(i=>row[i]==='' ? null : Number(row[i]));
+      if (/^(DNP|DND|NWT)/.test(row[37]) || (!+row[15] && !stats.some(Boolean))) continue;
+      const tm = +row[35]-1610612737, opp = +row[36]-1610612737;
+      if (!Number.isSafeInteger(id) || id<=0 || !Number.isInteger(game) || !meta.teams[tm] || !meta.teams[opp] ||
+          tm>=30 || opp>=30 || tm===opp || !Number.isFinite(+row[15]) || stats.some(Number.isNaN))
+        throw Error('The update is missing a team or player stat.');
+      (logs[id] ??= []).push([date,game,tm,opp,+row[14],Math.round(+row[15]*60),...stats]);
+      names[id] = (row[0]+' '+row[1]).trim();
+      through = Math.max(through,date);
+    }
+    return null;
+  }
+  async function update() {
+    let add;
+    for (let length=262144; !add && length<=67108864; length*=4) {
+      const response = await fetch(source, {
+        headers:{ Range:'bytes=0-'+(length-1) }, cache:'no-store', credentials:'omit',
+        signal: AbortSignal.timeout(30000)
+      });
+      if (response.status!==206 && !(response.ok && Number(response.headers.get('Content-Length'))<=length)) {
+        await response.body?.cancel();
+        throw Error('The provider did not return a partial download.');
+      }
+      add = parseNew(await response.text(),delta.through);
+    }
+    if (!add) throw Error('Could not verify the full update.');
+    const logs = {...delta.logs};
+    for (const [id,rows] of Object.entries(add.logs)) logs[id] = (logs[id] || []).concat(rows.reverse());
+    const changed = add.through>delta.through;
+    delta = {through:add.through, names:{...delta.names,...add.names}, logs, checked:Date.now()};
+    if (changed) roster();
+    let saved = false;
+    if (database) {
+      try {
+        const tx = database.transaction('updates','readwrite');
+        tx.objectStore('updates').put(delta, meta.through);
+        await new Promise((resolve,reject)=>{tx.oncomplete=resolve; tx.onabort=reject;});
+        saved = true;
+      } catch { /* The new data is still available in memory. */ }
+    }
+    return {changed,saved};
+  }
+  return {init, games, update, photo, logo, get teams(){return meta.teams;},
+    get players(){return players;}, get through(){return delta.through;}, get checked(){return delta.checked;}};
+})();

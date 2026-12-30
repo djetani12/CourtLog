@@ -1,0 +1,387 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const icon = id => '<svg class="ic" aria-hidden="true"><use href="#'+id+'"/></svg>';
+function esc(s) {
+  return String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+}
+function loadHistory() {
+  try { return JSON.parse(localStorage.getItem('courtlog-searches')) || []; }
+  catch { return []; }
+}
+let historyItems = loadHistory();
+let current, rows, summary, order, highlighted, request = 0, updating = false;
+const presets = [10, 25, 50, 100];
+const examples = ['Luka Doncic stats last 50 games','Stephen Curry last 100 games','Michael Jordan playoff stats last 30 games'];
+const input = $('input');
+const formattedDate = (n, year=true) => new Date(n/10000|0,(n/100|0)%100-1,n%100)
+  .toLocaleDateString('en-US',{month:'short',day:'numeric',year:year?'numeric':undefined});
+const rangeLabel = n => n == null ? 'Career' : 'Last '+n+' game'+(n===1?'':'s');
+const profileColors = {
+  LAL:['#6332a0','#321660','#ffc849'], BOS:['#0f835b','#003f35','#b2ecc8'],
+  GSW:['#215fc6','#10295b','#ffc537'], DEN:['#244677','#0a1b34','#fec524'],
+  MIL:['#187150','#073c31','#efe2c7'], OKC:['#1475bc','#083b74','#ff814c'],
+  NYK:['#1754ae','#072853','#ff833b'], CLE:['#8a253a','#470f27','#ffc64a'],
+  PHX:['#583686','#281947','#ff922f'], MIA:['#a32244','#480f24','#ffbb57'],
+  SAC:['#674196','#362149','#d1c8eb'], CHA:['#39267b','#180e41','#49cad0'],
+  MIN:['#244975','#121f3d','#a2d566'], UTA:['#563ea2','#22234f','#a1dfff'],
+  MEM:['#476aa2','#182943','#accbff'], NOP:['#21446b','#122038','#d8b87f'],
+  IND:['#1b5487','#082541','#ffcb33'], LAC:['#254883','#13244d','#ff5862'],
+  BKN:['#41454c','#151518','#c4ced7'],SAS:['#41454c','#14171f','#9ad8d4']
+};
+for (const team of ['CHI','ATL','HOU','TOR','POR']) profileColors[team] = ['#bf2644','#570e28','#ffbec4'];
+const head = id => '<img class="photo" alt="" src="'+Archive.photo(id)+'" decoding="async">';
+function badge(index) {
+  const url = Archive.logo(index);
+  return url ? '<img class="badge" alt="" src="'+url+'">' : '';
+}
+document.addEventListener('error', event => {
+  if (event.target.matches?.('.photo,.badge')) event.target.hidden=true;
+},true);
+
+function closeMenus() {
+  for (const el of document.querySelectorAll('.popup')) el.hidden=true;
+  for (const el of document.querySelectorAll('[aria-expanded=true]')) el.setAttribute('aria-expanded','false');
+  input.removeAttribute('aria-activedescendant');
+  highlighted = -1;
+}
+function show(button, panel) {
+  closeMenus();
+  $(panel).hidden=false;
+  $(button).setAttribute('aria-expanded','true');
+}
+function menu(button, panel, render) {
+  $(button).onclick = () => {
+    if (!$(panel).hidden) return closeMenus();
+    render();
+    show(button,panel);
+  };
+}
+document.addEventListener('click', ev=>{
+  if (!ev.target.closest('.menu-host,#query')) closeMenus();
+});
+document.addEventListener('keydown',ev=>{
+  if (ev.key==='Escape') closeMenus();
+  if (ev.key==='/' && !$('about').open && ev.target.tagName!=='INPUT') {
+    ev.preventDefault(); input.focus(); input.select();
+  }
+});
+document.addEventListener('focusin',ev=>{
+  if (!ev.target.closest('.menu-host,#query')) closeMenus();
+});
+function saveHistory(items) {
+  historyItems = items;
+  try {localStorage.setItem('courtlog-searches',JSON.stringify(items));} catch {}
+}
+function queryFor(p,n,type) {
+  return p.name+' '+(type==='playoffs'?'playoff ':type==='both'?'regular and playoff ':'')+
+    (n==null?'career stats':'stats '+rangeLabel(n).toLowerCase());
+}
+function searchError(message) {
+  $('suggestions').innerHTML = '<p class="problem" role="alert">'+esc(message)+'</p>';
+  show('input','suggestions');
+}
+function search(submit=false) {
+  const q = Stats.parse(input.value);
+  if (!q.valid) return searchError('Enter a whole number of games greater than zero.');
+  if (!q.name && !submit) return closeMenus();
+  const found = Stats.find(Archive.players, q.name);
+  if (!found.length) return searchError('No player found. Try “Stephen Curry last 100 games”.');
+  if (submit && (found.length===1 || found[0].score>found[1].score)) {
+    run(found[0].p,q.n,q.type);
+    return;
+  }
+  const candidates = found.slice(0,6);
+  $('suggestions').innerHTML = candidates.map(({p},i)=>
+    '<button type="button" role="option" id="pick'+i+'" aria-selected="false">'+
+    '<span class="mini">'+head(p.id)+'</span><span><strong>'+esc(p.name)+'</strong><small>'+
+    esc(Archive.teams[p.team][1])+' · '+Math.floor(p.first/10000)+'–'+Math.floor(p.last/10000)+
+    '</small></span>'+icon('arrow')+'</button>').join('');
+  candidates.forEach(({p},i)=>$('pick'+i).onclick=()=>run(p,q.n,q.type));
+  show('input','suggestions');
+}
+input.oninput = () => { $('clear').hidden = !input.value; search(); };
+input.onkeydown = ev=>{
+  if ($('suggestions').hidden) return;
+  const options = $('suggestions').querySelectorAll('button');
+  if (!options.length) return;
+  if (['ArrowDown','ArrowUp'].includes(ev.key)) {
+    ev.preventDefault();
+    highlighted = (highlighted + (ev.key==='ArrowDown' ? 1 : highlighted<0 ? 0 : -1) + options.length)%options.length;
+    options.forEach((el,i)=>el.setAttribute('aria-selected',String(highlighted===i)));
+    input.setAttribute('aria-activedescendant',options[highlighted].id);
+    options[highlighted].scrollIntoView({block:'nearest'});
+  } else if(ev.key==='Enter' && highlighted>=0) {
+    ev.preventDefault(); options[highlighted].click();
+  }
+};
+input.onfocus = () => { if ($('suggestions').hidden) closeMenus(); };
+$('query').onsubmit = e=>{e.preventDefault();search(true);};
+$('clear').onclick = ()=>{ input.value=''; input.focus(); input.oninput(); };
+$('home').onclick = ()=>run(Archive.players.find(p=>p.id===1629029),50,'regular');
+menu('history','recent',()=>{
+  const panel = $('recent');
+  panel.innerHTML = '<div class="rec-head">Recent searches'+(historyItems.length?'<button id="erase">Clear all</button>':'')+'</div>';
+  if (!historyItems.length) panel.innerHTML += '<p>Your searches will appear here.</p>';
+  for (const {id,n,type} of historyItems) {
+    const p = Archive.players.find(p=>p.id===id);
+    if(!p) continue;
+    const el=document.createElement('button');
+    el.innerHTML=icon('clock')+'<span>'+esc(queryFor(p,n,type))+'</span>';
+    el.onclick=()=>run(p,n,type);
+    panel.append(el);
+  }
+  if ($('erase')) $('erase').onclick=()=>{saveHistory([]);closeMenus();};
+});
+function option(target,label,active,callback) {
+  const el=document.createElement('button');
+  el.textContent=label;
+  if (active) {
+    el.className='chosen'; el.insertAdjacentHTML('beforeend',icon('check'));
+  }
+  el.onclick=callback;
+  $(target).append(el);
+}
+menu('season','typeList',()=>{
+  $('typeList').innerHTML='';
+  for (const [id,name] of Object.entries(Stats.types)) {
+    option('typeList', name, id===current.type, ()=>run(current.p,current.n,id));
+  }
+});
+menu('range','ranges',()=>{
+  $('ranges').innerHTML='';
+  for (const n of [...presets,null]) {
+    option('ranges',rangeLabel(n),n===current.n,()=>run(current.p,n,current.type));
+  }
+  const form = document.createElement('form');
+  form.innerHTML='<input type="number" id="custom" min="1" step="1" required placeholder="Custom count" aria-label="Custom game count"><button class="submit" aria-label="Apply custom count">'+icon('arrow')+'</button>';
+  form.onsubmit = e=>{
+    e.preventDefault();
+    const n=$('custom').valueAsNumber;
+    if (Number.isSafeInteger(n) && n>0) run(current.p,n,current.type);
+    else $('custom').setCustomValidity('Enter a valid positive game count.');
+  };
+  $('ranges').append(form);
+  $('custom').oninput=()=>$('custom').setCustomValidity('');
+});
+
+function renderProfile() {
+  const {p,n,type}=current;
+  const team = p.team, [code,name]=Archive.teams[team];
+  const palette = profileColors[code] || ['#215ea9','#102d5f','#80c9ff'];
+  ['--bright','--dark','--stripe'].forEach((key,i)=>document.documentElement.style.setProperty(key,palette[i]));
+  $('headshot').innerHTML = '<span>'+esc(p.name.split(' ').map(x=>x[0]).slice(0,2).join(''))+'</span>'+head(p.id);
+  $('player').textContent=p.name;
+  // Keep longer names on one line when there is room for the frozen column.
+  const nameWidth = Math.min(248,Math.max(140,Math.round(8.5*p.name.length+25)));
+  for (const col of document.querySelectorAll('colgroup col:nth-child(3)')) col.style.width=nameWidth+'px';
+  $('player').classList.toggle('long',p.name.length>=17);
+  $('team').innerHTML = badge(team)+'<span>'+esc(name)+'</span>'+
+    (p.jersey?'<span class="jersey">#'+esc(p.jersey)+'</span>':'')+
+    (p.position?'<span class="position">'+esc(p.position)+'</span>':'');
+  $('scope').textContent = rows.length ? (n==null ? 'Career' : rangeLabel(rows.length))+(type==='playoffs'?' · Playoffs':'') : Stats.types[type];
+  $('metrics').innerHTML = [1,2,3,4,5].map(i=>
+    '<div class="metric" title="'+Stats.columns[i][1]+' per game"><strong>'+
+    (summary?Stats.format(summary.avg[i],i,true):'—')+'</strong><span>'+Stats.columns[i][0]+'</span></div>').join('');
+  $('season').querySelector('span').textContent=Stats.types[type];
+  $('range').querySelector('span').textContent=rangeLabel(n);
+  $('dates').hidden = !rows.length;
+  if (rows.length) {
+    const dates = rows.map(r=>r.raw[0]), first=Math.min(...dates), last=Math.max(...dates);
+    $('dates').textContent = (first!==last ? formattedDate(first,Math.floor(first/1e4)!==Math.floor(last/1e4))+' – ':'')+formattedDate(last);
+  }
+  $('notice').hidden = rows.length>0 && (!n || rows.length>=n);
+  if (!$('notice').hidden) {
+    $('notice').textContent = rows.length ? 'Showing all '+rows.length+' available '+(rows.length===1?'game':'games')+' for this selection.' :
+      'No games found for this selection. Try a different season type.';
+  }
+  $('export').disabled = !rows.length;
+  $('tableArea').hidden = !rows.length;
+}
+const headers = [['','Row'],['','Player image'],['NAME','Player name'],['DATE','Date'],['TM','Team'],['','Home or away'],['OPP','Opponent'], ...Stats.columns];
+const widths = [42,60,140,116,89,40,90,61,57,57,57,54,54,60,58,65,59,59,65,60,58,67,65,69,70,57,51,67];
+function colgroup() {
+  return '<colgroup>'+widths.map(w=>'<col style="width:'+w+'px">').join('')+'</colgroup>';
+}
+function initTable() {
+  const table=$('viewport').querySelector('table');
+  const names='<tr>'+headers.map(([label,title])=>'<th scope="col">'+(label||title)+'</th>').join('')+'</tr>';
+  $('accessible').innerHTML=names;
+  table.insertAdjacentHTML('afterbegin', colgroup());
+  $('columns').innerHTML='<table>'+colgroup()+'<thead><tr>'+headers.map(([label,title],i)=>
+    '<th scope="col">'+(label && i!==2 ? '<button data-idx="'+i+'" title="'+title+'">'+label+icon('sort')+'</button>' : label)+'</th>').join('')+'</tr></thead></table>';
+  $('columns').onclick = ev=>{
+    const btn=ev.target.closest('button');
+    if(!btn) return;
+    const col=+btn.dataset.idx;
+    order={col,dir:order.col===col?-order.dir:(col===4||col===6?1:-1)};
+    const value = row=>col>=7 ? row.stats[col-7] : col===3 ? row.raw[0] : Archive.teams[row.raw[col===4?2:3]][0];
+    rows.sort((a,b)=>{
+      const x=value(a),y=value(b);
+      if (x==null || y==null) return (x==null)-(y==null);
+      return order.dir*(typeof x==='number'?x-y:x.localeCompare(y)) || a.raw[0]-b.raw[0];
+    });
+    renderTable();
+    if ($('tableArea').getBoundingClientRect().top < $('sticky').getBoundingClientRect().top) {
+      $('tableArea').scrollIntoView({block:'start'});
+    }
+  };
+  $('viewport').onscroll = sync;
+  $('columns').onwheel = event=>{
+    if (event.deltaX) { event.preventDefault(); $('viewport').scrollLeft+=event.deltaX; }
+  };
+  for (const [key,dir] of [['left',-1],['right',1]]) {
+    $(key).onclick=()=>pageColumns(dir);
+  }
+  window.addEventListener('resize',sync);
+}
+// Advance by whole columns so the pinned name does not cut the next value in half.
+function pageColumns(dir) {
+  const view=$('viewport');
+  const cells=Array.from($('columns').querySelectorAll('th'));
+  const nameWidth=cells[2].offsetWidth;
+  const steps=[0];
+  const end=view.scrollWidth-view.clientWidth;
+  let pos=0;
+  for (const cell of cells.slice(3)) {
+    const right=cell.offsetLeft+cell.offsetWidth;
+    if (right>pos+view.clientWidth && cell.offsetLeft-nameWidth>pos) {
+      pos=cell.offsetLeft-nameWidth;
+      steps.push(Math.min(pos,end));
+    }
+  }
+  steps.push(end);
+  const left=dir>0 ? steps.find(x=>x>view.scrollLeft+1) : steps.reverse().find(x=>x<view.scrollLeft-1);
+  if (left!=null) view.scrollTo({left,behavior:'smooth'});
+}
+function sync() {
+  const v=$('viewport');
+  $('columns').scrollLeft=v.scrollLeft;
+  const start = v.scrollLeft<1, end = v.scrollLeft+v.clientWidth>=v.scrollWidth-1;
+  $('left').hidden=start;
+  $('right').hidden=end;
+  $('tableArea').classList.toggle('scrolled',v.scrollLeft>100);
+  $('tableArea').classList.toggle('more',!end);
+}
+function link(url, text) {
+  return '<a href="https://www.nba.com/'+url+'" target="_blank" rel="noopener">'+text+'</a>';
+}
+function teamLink(index) {
+  const [abbr,team] = Archive.teams[index];
+  return '<span class="team-link" title="'+esc(team)+'">'+badge(index)+
+    (index<30 ? link('team/'+(1610612737+index),abbr) : abbr)+'</span>';
+}
+function cells(stats,average=false) {
+  return stats.map((val,i)=>'<td>'+Stats.format(val,i,average)+'</td>').join('');
+}
+function renderTable() {
+  const {p}=current;
+  const imageCell = head(p.id);
+  const player = link('player/'+p.id,esc(p.name));
+  $('rows').innerHTML=rows.map(({raw:[d,id,tm,opp,home],stats},i)=>{
+    const away=Archive.teams[home?opp:tm][0], local=Archive.teams[home?tm:opp][0];
+    const game='game/'+away.toLowerCase()+'-vs-'+local.toLowerCase()+'-'+String(id).padStart(10,'0')+'/box-score';
+    return '<tr><td>'+(i+1)+'</td><td>'+imageCell+'</td><td>'+player+'</td><td>'+link(game,Stats.date(d))+
+      '</td><td>'+teamLink(tm)+'</td><td>'+(home?'vs':'@')+'</td><td>'+teamLink(opp)+'</td>'+cells(stats)+'</tr>';
+  }).join('');
+  $('summary').innerHTML = [['Average',summary.avg],['Total',summary.total]].map(([label,stats],i)=>
+    '<tr><td></td><td></td><th scope="row">'+label+'</th><td colspan="4"></td>'+cells(stats,i===0)+'</tr>').join('');
+  for (const button of $('columns').querySelectorAll('button')) {
+    const active=order.col===+button.dataset.idx;
+    button.parentElement.setAttribute('aria-sort',!active?'none':order.dir===1?'ascending':'descending');
+  }
+  sync();
+}
+async function run(p,n,type,remember=true) {
+  const token=++request;
+  closeMenus();
+  try {
+    const games=await Archive.games(p.id);
+    if (token!==request) return;
+    current={p,n,type};
+    order={col:3,dir:1};
+    const selected=Stats.select(games,type,n);
+    rows=selected.map(raw=>({raw,stats:Stats.stats(raw.slice(5))}));
+    summary=rows.length?Stats.summarize(selected):null;
+    $('status').hidden=true;
+    $('results').hidden=false;
+    renderProfile();
+    $('viewport').scrollLeft=0;
+    if (summary) renderTable();
+    if (remember) {
+      input.value=queryFor(p,n,type);
+      input.blur();
+      $('clear').hidden=false;
+      saveHistory([{id:p.id,n,type}, ...historyItems.filter(i=>i.id!==p.id || i.n!==n || i.type!==type)].slice(0,15));
+      window.scrollTo(0,0);
+    }
+    document.title=p.name+' · '+rangeLabel(n)+' · CourtLog';
+  } catch (err) {
+    console.error(err);
+    $('status').hidden=false;
+    $('status').textContent='Could not load this game log. Reopen CourtLog in a current browser and try again.';
+  }
+}
+
+$('export').onclick = ()=>{
+  const {p,n,type}=current;
+  const lines=[['#','NAME','DATE','TM','VENUE','OPP',...Stats.columns.map(c=>c[0])]];
+  rows.forEach(({raw:[d,,tm,opp,home],stats},i)=>lines.push([i+1,p.name,Stats.date(d),
+    Archive.teams[tm][0],home?'vs':'@',Archive.teams[opp][0],...stats.map((x,j)=>Stats.format(x,j))]));
+  lines.push(['','Average','','','','',...summary.avg.map((x,i)=>Stats.format(x,i,true))],
+             ['','Total','','','','',...summary.total.map((x,i)=>Stats.format(x,i))]);
+  const quote = v => '"'+String(v).replaceAll('"','""')+'"';
+  const content=lines.map(line=>line.map(quote).join(',')).join('\r\n');
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob(['\ufeff',content],{type:'text/csv;charset=utf-8'}));
+  a.download=Stats.normalize(p.name)+'-'+type+'-'+(n??'career')+'.csv';
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+};
+
+$('examples').innerHTML=examples.map(s=>'<button>'+icon('search')+esc(s)+'</button>').join('');
+$('examples').querySelectorAll('button').forEach((b,i)=>b.onclick=()=>{
+  $('about').close(); input.value=examples[i]; search(true);
+});
+$('toTop').onclick=()=>window.scrollTo({top:0,behavior:'smooth'});
+$('help').onclick=$('dataInfo').onclick=()=>{closeMenus();$('about').showModal();};
+$('close').onclick=()=>$('about').close();
+$('about').onclick=e=>{if(e.target===$('about') && !e.target.matches(':hover')) $('about').close();};
+function reportCoverage() {
+  $('asOf').textContent='NBA data through '+formattedDate(Archive.through);
+  $('coverage').textContent='Through '+formattedDate(Archive.through);
+}
+async function update() {
+  if(updating) return;
+  updating=true;
+  $('refreshData').disabled=true;
+  $('updateStatus').textContent='Checking for new games…';
+  try {
+    const {changed,saved}=await Archive.update();
+    if(changed && current) {
+      reportCoverage();
+      await run(Archive.players.find(p=>p.id===current.p.id),current.n,current.type,false);
+    }
+    $('updateStatus').textContent=changed ? (saved ? 'New games saved on this device.' : 'New games loaded for this session.') : 'No newer games are available.';
+  } catch {
+    $('updateStatus').textContent='Could not reach or verify the latest data. Saved games are still available.';
+  } finally {
+    $('refreshData').disabled=false;
+    updating=false;
+  }
+}
+$('refreshData').onclick=update;
+async function start() {
+  input.disabled=true;
+  $('refreshData').disabled=true;
+  await Archive.init();
+  initTable();
+  reportCoverage();
+  await run(Archive.players.find(p=>p.id===1629029),50,'regular',false);
+  input.disabled=false;
+  $('refreshData').disabled=false;
+  if (navigator.onLine && Date.now()-Archive.checked>6*60*60*1000) update();
+}
+start().catch(err=>{
+  console.error(err);
+  $('status').textContent='Could not load the NBA archive. Open the standalone CourtLog.html file or start the local server.';
+});
