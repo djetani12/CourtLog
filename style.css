@@ -265,3 +265,27 @@ dialog p{font-size:14px;line-height:1.55;color:#626778;margin:12px 0}
   #team{font-size:11px}
   h1.long{font-size:19px}
 }
+
+/* Team logs reuse the frozen third column and the existing responsive toolbar. */
+.team-view .profile{height:auto;min-height:152px;padding:24px 0}
+.team-view .bio{padding:0 5% 0 2%}
+.team-view h1{font-size:clamp(20px,2.1vw,31px);letter-spacing:-.6px;line-height:1.3;text-wrap:pretty}
+.team-view .portrait{height:auto;align-self:stretch}
+.team-view .portrait svg,.team-view #metrics,.team-view #team{display:none}
+.team-view #headshot .badge{align-self:center;width:82%;height:100%;max-height:116px;filter:drop-shadow(0 2px 6px #0003)}
+.team-view tbody td:nth-child(2) .badge{margin:auto}
+.team-view #columns th:is(:nth-child(5),:nth-child(7)){padding:0 10px;text-align:center}
+.team-view tbody td:is(:nth-child(5),:nth-child(7)){padding:0;text-align:center}
+.team-view tbody td:is(:nth-child(6),:nth-child(8)){padding:0 6px;text-align:left}
+.team-view #columns th:is(:nth-child(6),:nth-child(8)){text-align:center;padding-left:30px}
+.team-view #typeList{width:max-content}
+.team-view tfoot td:nth-child(5){padding:0;text-align:center}
+#absenceMode{font:inherit;font-size:13px;font-weight:560;color:var(--ink);background:white;border:1px solid var(--line);padding:6px 9px;border-radius:18px}
+#columns [aria-sort]:not([aria-sort=none]) button:hover{color:white}
+@media(max-width:640px){
+  .team-view .profile{min-height:124px;padding:16px 0}
+  .team-view .portrait{width:24%}
+  .team-view .eyebrow{font-size:10px;letter-spacing:.7px}
+  .team-view .controls .control{height:auto;min-height:38px;padding:6px}
+  .team-view #typeList{right:auto;left:0;max-width:85vw}
+}

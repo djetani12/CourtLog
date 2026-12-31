@@ -9,6 +9,7 @@ const Stats = (() => {
     ['DREB', 'Defensive rebounds'], ['TOV', 'Turnovers'], ['PF', 'Personal fouls'], ['+/-', 'Plus/minus']
   ];
   const types = {regular: 'Regular season', playoffs: 'Playoffs', both: 'Regular + playoffs'};
+  const teamTypes = {...types, playin:'Play-in', all:'Regular + playoffs + play-in'};
   const normalize = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/đ/g,'d').replace(/ć/g,'c').replace(/ø/g,'o').replace(/ł/g,'l')
     .replace(/[^a-z0-9]+/g, '');
@@ -34,26 +35,33 @@ const Stats = (() => {
     const home = /\bhome\b/i.test(q), road = /\b(road|away)\b/i.test(q);
     if (home && road) return invalid('Choose home or road, not both.');
     const regular = /\bregular\b/i.test(q), playoffs = /\b(playoffs?|postseason)\b/i.test(q);
+    const playin = /\bplay[- ]?ins?\b/i.test(q);
+    if (playin && regular!==playoffs) return invalid('Choose play-in only or all three game types.');
+    const broad = /\bdid not play for team\b/i.test(q);
     const clean = q.replace(/['’]s\b/gi,'')
+      .replace(/\b(?:and|\+|&|\/)\s*(?=play[- ]?ins?\b)/gi,' ')
+      .replace(/\b(?:did not play for team|play[- ]?ins?|records?|all[- ]time)\b/gi,' ')
       .replace(/\b(?:at\s+)?home\b|\b(?:on\s+(?:the\s+)?)?(?:road|away)\b/gi,' ')
       .replace(/\bthe\s+(?=(?:last|past|most recent|regular|playoffs?)\b)/gi,' ')
       .replace(/\b(?:regular(?:[- ]season)?|playoffs?)\s*(?:and|\+|&|\/)\s*(?:regular|playoffs?)\b/gi,' ')
       .replace(/(?<![\p{L}\d])(?:stats?|statistics|games?\s*logs?|games?|gms?|for|his|last|past|in|over|show|me|regular|seasons?|playoffs?|postseason|both|combined|all|full|career|most|recent|nba|\d+)(?![\p{L}\d])/giu,' ');
-    const parts = clean.split(/\b(vs|versus|against|without)\b\.?\s*(?:the\s+)?/i);
-    const name = parts.shift().trim(), opponents = [];
+    const parts = clean.replace(/^\s*the\s+/i,'').split(/\b(vs|versus|against|without|with)\b\.?\s*(?:the\s+)?/i);
+    const name = parts.shift().trim(), opponents = [], clauses=[];
     let without = null;
     while (parts.length) {
       const keyword = parts.shift().toLowerCase(), term = parts.shift().trim();
-      if (keyword==='without') {
-        if (without!==null) return invalid('Choose one absent player.');
-        without=term;
-      } else opponents.push(term);
+      const kind=keyword.startsWith('with')?keyword:'vs';
+      clauses.push({kind,term,side:opponents.length?'opponent':'subject'});
+      if (kind==='without') without=term;
+      if (kind==='vs') opponents.push(term);
     }
     let type=opponents.length?'both':'regular';
     if (regular) type='regular';
     if (playoffs) type='playoffs';
     if ((regular && playoffs) || /\b(both|combined)\b/i.test(q)) type='both';
-    return {valid:true,name,n,type,venue:home?'home':road?'road':null,opponents,without};
+    const teamType=playin?(regular&&playoffs?'all':'playin'):regular||playoffs||/\bboth\b/i.test(q)?type:'all';
+    return {valid:true,name,n,type,venue:home?'home':road?'road':null,opponents,without,
+      clauses,teamType,teamCount:counts.length?n:null,broad,playin};
   }
   function find(players, name) {
     const term = normalize(name);
@@ -97,6 +105,18 @@ const Stats = (() => {
   function resolve(parsed, players, teams, picks={}) {
     if (!parsed.valid) return {error:parsed.error};
     const {name,n,type,venue,opponents,without}=parsed;
+    const clubs=teamMatches(teams,name);
+    if (picks[0]?.team!=null || (!picks[0] && clubs.length)) {
+      const choices=[...clubs,...find(players,name)].sort((a,b)=>b.score-a.score);
+      const exact=choices.filter(c=>c.score===10);
+      if (!picks[0] && (exact.length>1 || (!exact.length && choices.length>1)))
+        return {index:0,label:'Team or player',choices:(exact.length?exact:choices).slice(0,6)};
+      const subject=picks[0] || choices[0];
+      if (subject.team!=null) return resolveTeam(parsed,players,teams,picks,subject,exact.length?exact:choices);
+    }
+    if (parsed.playin || parsed.broad || parsed.clauses?.some(c=>c.kind==='with'))
+      return {error:'Start with a team for these filters.'};
+    if (parsed.clauses?.filter(c=>c.kind==='without').length>1) return {error:'Choose one absent player.'};
     const query={n,type,venue,team:null,opponent:null,absent:null,side:null};
     const slots=[['Player',name], ...opponents.map(term=>['Opponent',term])];
     if (without!==null) slots.push(['Absent player',without]);
@@ -128,6 +148,67 @@ const Stats = (() => {
     if (query.absent && query.absent===query.opponent)
       return {error:'The same opponent cannot both play and be absent.'};
     return {...suggestion,query};
+  }
+  function resolveTeam(parsed,players,teams,picks,subject,choices) {
+    const query={subject:subject.team,n:parsed.teamCount,type:parsed.teamType,venue:parsed.venue,
+      team:null,opponent:null,conditions:[],mode:parsed.broad?'career':'confirmed'};
+    let suggestion={index:0,label:'Team',choices};
+    for (const [i,{kind,term,side}] of parsed.clauses.entries()) {
+      const index=i+1, matchup=kind==='vs';
+      const label=matchup?'Opponent':(side==='subject'?'Team':'Opposing')+' player';
+      const clubs=matchup?teamMatches(teams,term):[];
+      const options=[...clubs,...find(players,term)].sort((a,b)=>b.score-a.score);
+      if (!options.length) return {error:'Enter a valid '+label.toLowerCase()+'.'};
+      const choice=picks[index] || options[0];
+      suggestion={index,label,choices:options.slice(0,6)};
+      if (!picks[index] && options.length>1 && (choice.score<10 || options[1].score===10)) return suggestion;
+      if (choice.team!=null) {
+        if (query.team!=null || choice.team===query.subject) return {error:'Choose one different opposing team.'};
+        query.team=choice.team;
+      } else if (matchup) {
+        if (query.opponent) return {error:'Choose one opposing player.'};
+        query.opponent=choice.p.id;
+      } else query.conditions.push({id:choice.p.id,side,kind});
+    }
+    const ids=query.conditions.map(c=>c.id);
+    if (new Set(ids).size!==ids.length || ids.includes(query.opponent))
+      return {error:'Use one condition per player.'};
+    return {...suggestion,query};
+  }
+
+  // Same first 22 fields as player rows, followed by opponent points and
+  // separate participant-list verification flags (subject, opponent).
+  function selectTeam(games,q,people) {
+    const conditions=q.conditions.slice();
+    if (q.opponent) conditions.push({id:q.opponent,side:'opponent',kind:'with'});
+    const tests=conditions.map(({id,side,kind})=>{
+      const {played,missed}=people[id];
+      const appearances=new Map(played.map(r=>[r[1],r]));
+      const absences=new Map(missed);
+      const opposing=side==='opponent';
+      const dates=played.map(r=>r[0]);
+      const first=Math.min(...dates),last=Math.max(...dates);
+      return row=>{
+        const [date,gid,tm,opp,home]=row;
+        const target=opposing?opp:tm, player=appearances.get(gid);
+        if (player && (player[0]!==date || !(
+          (player[2]===tm && player[3]===opp && player[4]===home) ||
+          (player[2]===opp && player[3]===tm && player[4]===1-home)))) return false;
+        if (kind==='with') return player?.[2]===target;
+        if (q.mode==='career') return date>=first && date<=last && row[opposing?24:23]===1 && player?.[2]!==target;
+        return !player && absences.get(gid)===target;
+      };
+    });
+    const prefixes={regular:[2],playoffs:[4],both:[2,4],playin:[5],all:[2,4,5]};
+    const matches=games.filter(row=>row[2]===q.subject && row[2]!==row[3] &&
+      prefixes[q.type].includes(Math.floor(row[1]/1e7)) &&
+      (!q.venue || row[4]===Number(q.venue==='home')) &&
+      (q.team==null || row[3]===q.team) && tests.every(test=>test(row)));
+    return q.n==null?matches:matches.slice(-q.n);
+  }
+  function record(rows) {
+    const wins=rows.filter(row=>row[21]>0).length;
+    return {rec:wins+'-'+(rows.length-wins),pct:rows.length?(wins/rows.length).toFixed(3).replace(/^0/,''):'—'};
   }
   function select(games, query, related={}) {
     // The original, unfiltered API is also used by archive regression checks.
@@ -177,6 +258,6 @@ const Stats = (() => {
     return sign + (decimal ? (Math.round((Math.abs(n)+1e-10)*10)/10 * Math.sign(n)).toFixed(1) : Math.round(n));
   }
   const date = d => Math.floor(d/100)%100+'/'+d%100+'/'+Math.floor(d/10000);
-  return {columns, types, normalize, player, parse, find, resolve, select, stats, summarize, format, date};
+  return {columns, types, teamTypes, normalize, player, parse, find, resolve, select, selectTeam, record, stats, summarize, format, date};
 })();
 if (typeof module !== 'undefined') module.exports = Stats;

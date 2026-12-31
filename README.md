@@ -1,6 +1,6 @@
 # CourtLog
 
-CourtLog searches NBA player game logs on your device. There are no accounts, subscriptions, API keys, search quotas, or fixed game-count limits.
+CourtLog searches NBA player logs, team records and team box scores on your device. There are no accounts, subscriptions, API keys, search quotas, or fixed game-count limits.
 
 ## Open the app
 
@@ -20,11 +20,33 @@ If you cloned the repository or downloaded a source ZIP, the generated file is i
 - `Stephen Curry last 25 games without Draymond Green`
 - `Luka Doncic career vs GSW without Stephen Curry`
 
-Press **/** to focus the search box. Use the arrow keys and Enter to pick a player. Accents are optional. The search understands player names, game counts, career, and regular-season or playoff filters. It includes a few common aliases, such as Luka Donic and Steph Curry. It does not interpret arbitrary basketball questions.
+Press **/** to focus the search box. Use the arrow keys and Enter to pick a team or player. Accents are optional. The search understands names, game counts, career and season types. It includes a few common aliases, such as Luka Donic and Steph Curry. It does not interpret arbitrary basketball questions.
+
+### Team searches
+
+- `LAL record last 25 games at home`
+- `Golden State Warriors game log last 137 road games`
+- `Celtics stats playoffs`
+- `Lakers without Luka Doncic vs Stephen Curry`
+- `Lakers record without Luka Doncic vs Warriors with Stephen Curry`
+- `Lakers record vs Warriors without Stephen Curry`
+
+All 30 current teams work by code, nickname and full name. A team query defaults to **all qualifying games** and **regular + playoffs + play-in**. The season menu also offers each type alone and regular + playoffs. Team names identify the recorded club, not its entire franchise lineage. For example, Minneapolis Lakers and Los Angeles Lakers have separate logs.
+
+Put **with** or **without** before **vs** for the subject team and after **vs** for the opponent. A player named directly after **vs** must have played against the subject. All conditions refer to the same game. Team codes on the filter buttons identify the side. The record and winning percentage cover the selected games only; each row shows that game's outcome. Sort RESULT by margin. CSV follows the displayed order.
+
+For team **without** queries, choose:
+
+- **Confirmed absence** (default): a documented inactive or non-appearance on that side. A recorded appearance overrides absence evidence.
+- **Did not play for team**: between the player's first and last archived appearances inclusive, require a verified participant list for the relevant side and no appearance for that side. This can include dates before a trade, after leaving, or playing for the other side. It is not proof of roster membership or injury. Games beyond a player's last appearance are outside this conservative window.
+
+**December 29, 2026 comparison.** The Lakers' last 25 were 19–6, home 16–9, without Dončić 14–11, and against Golden State with Curry 14–11. Against Golden State without Curry, CourtLog finds 14–4: five documented wins predate the reference's 2013–14 coverage, leaving 9–4 within that interval. Without Dončić against Golden State / Curry, confirmed results are 3–0 / 1–0. The broader setting gives 21–13 / 14–12 across all types. Regular season alone gives 16–11 / 9–10, matching the reference totals. The first includes two 2026 wins absent from the visible reference dates; matching totals do not establish identical selection rules.
+
+### Player searches
 
 **Regular season** is the default except for opponent searches, which start on **Regular + playoffs**. Specify a season type in the query or change the dropdown. All conditions apply before taking the last N games (50 by default). Select a preset, enter a positive whole number, or choose **Career** for all qualifying appearances. Results run oldest first across seasons and trades. Click a heading to sort or **Export CSV** to save that order with averages and totals. Player, team, and game links open NBA.com online.
 
-### Combining filters
+### Combining player filters
 
 - Start with the player whose numbers you want. Add **home**, **away** or **on the road**. In a query, **vs**, **versus** and **against** match either venue. The table still shows **vs** for home and **@** for away.
 - Use a team name, nickname, code or location. **LA** prompts for a choice; **LAL** and **LAC** do not. Current nicknames and codes match the recorded team, not all prior franchise names. Historical teams can be specified by full name.
@@ -34,9 +56,13 @@ Press **/** to focus the search box. Use the arrow keys and Enter to pick a play
 
 ## Data and updates
 
-The supplied archive includes 1,459,397 appearances by 4,971 players through December 29, 2026. The oldest records start in 1946. Coverage varies by era. Historical records can be incomplete, including entire games and categories that weren't tracked. Early seasons may have missing values encoded as zeros by the provider. A dash marks unavailable stats where identifiable, or shooting percentages with no attempts.
+The supplied player archive includes 1,459,397 appearances by 4,971 players through December 29, 2026. The oldest records start in 1946. Coverage varies by era. Historical records can be incomplete, including entire games and categories that weren't tracked. Early seasons may have missing values encoded as zeros by the provider. A dash marks unavailable stats where identifiable, or shooting percentages with no attempts.
 
-CourtLog uses the CC0 [NBA Dataset by Eoin A. Moore](https://www.kaggle.com/datasets/eoinamoore/historical-nba-data-and-player-box-scores), primarily PlayerStatistics.csv and Players.csv. Game ID prefixes 002 and 004 select regular-season and playoff games. This includes NBA Cup games counted in the regular season. It excludes Cup finals, preseason, play-ins, exhibitions and DNP records. Some early rows have rounded minutes. The importer handles seasons that encode minutes as M.SS. Individual minutes are rounded for display after totals and averages are calculated. All shooting rates use aggregate makes and attempts. True shooting is points divided by twice the sum of field goal attempts and 0.44 times free throw attempts.
+**Team archive.** Moore's Games.csv and TeamStatistics.csv provide 71,823 paired finals (143,646 team rows) from November 26, 1946 through December 29, 2026: 67,260 regular, 4,526 playoff and 37 play-in games (005, starting in 2020). Both boxes must agree with the final, winner, date, side and opponent. Team totals come from the team box, not summed players. Minutes use official team clocks in 240 + 25 per overtime increments or verified regulation period totals. Unreliable clocks and inconsistent historical splits are marked unavailable. This archive is not a complete history of all franchises.
+
+PlayerStatistics.csv supplies play-in appearances and explicit play-in non-appearances separately from the player logs. Broader non-participation starts in 1996–97 and excludes unverified sides. The builder checks the participant IDs against the player archive for regular/playoffs, checks minutes allowing for rounding/truncation, and reconciles points, field goals, free throws and summed plus/minus with team boxes. Blank statuses can prevent verification; the 2021–22 file is cross-checked with SportsDataverse comments. The online updater extends **player logs only**: it cannot verify new team finals. Team queries use the bundled date even when player updates are newer.
+
+CourtLog uses the CC0 [NBA Dataset by Eoin A. Moore](https://www.kaggle.com/datasets/eoinamoore/historical-nba-data-and-player-box-scores), primarily PlayerStatistics.csv and Players.csv for player searches. Game ID prefixes 002 and 004 select regular-season and playoff games. This includes NBA Cup games counted in the regular season. Player logs exclude Cup finals, preseason, play-ins, exhibitions and DNP records. Some early rows have rounded minutes. The importer handles seasons that encode minutes as M.SS. Individual minutes are rounded for display after totals and averages are calculated. All shooting rates use aggregate makes and attempts. True shooting is points divided by twice the sum of field goal attempts and 0.44 times free throw attempts.
 
 On opening, the app checks for new games if online and the last successful check was at least six hours ago. Use **? → Check for updates** at any time. It requests only the newest part of the public CSV, with no player name or search query. It appends newer dates and keeps the original archive intact. An update requires the provider to be reachable, allow browser downloads, and preserve its file format. This is a periodic box-score feed and can lag recent games. The incremental update does not revisit older dates for stat corrections.
 
@@ -76,10 +102,19 @@ python3 tools/package.py CourtLog.html
 
 The evidence importer uses curl for sequential season CSV downloads, not per-game requests. Store the cache outside the repository. Existing CSVs are reused; rerun to resume, or omit `--download` to build entirely offline. To refresh a season, move its two cached files aside first (e.g. `game_rosters_2027.csv` and `player_boxscores_2027.csv` for 2026–27). Commit only the compact `data/absences.json` and `data/reserves.json` with the updated archive. Inspect coverage, counts and sample rows before replacing a known good build.
 
+To rebuild just the team index, put Moore's **Games.csv**, **TeamStatistics.csv**, **PlayerStatistics.csv** from the matching snapshot and **player_boxscores_2022.csv** from the SportsDataverse cache together outside Git. Run this after updating the player archive, before packaging:
+
+```sh
+python3 tools/build_teams.py ../courtlog-team-cache
+python3 tools/package.py CourtLog.html
+```
+
+Commit only the compact team index (`data/teams.json`), not the source downloads. Each team has a separate compressed log. Only requested player IDs are loaded when filtering.
+
 For regression checks, use Node.js 20 or newer. The browser tests also require Playwright and Chromium. Set CHROME_BIN if using a system Chromium. The hosted check blocks live updates to test the bundled snapshot. The next two load packaged bytes and a real local file, respectively, with networking disabled.
 
 ```sh
-node --test tests/stats.test.js tests/update.test.js tests/filters.test.js
+node --test tests/*.test.js
 node tests/browser.cjs
 COURTLOG_HTML=CourtLog.html node tests/browser.cjs
 COURTLOG_FILE=CourtLog.html node tests/browser.cjs

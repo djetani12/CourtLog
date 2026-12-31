@@ -8,6 +8,7 @@
   <title>CourtLog · NBA Game Logs</title>
   <link rel="icon" href="media/mark.svg">
   <link rel="stylesheet" href="style.css">
+  <style id="sortStyle"></style>
 </head>
 <body>
 <svg aria-hidden="true" class="icons" xmlns="http://www.w3.org/2000/svg">
@@ -37,7 +38,7 @@
     </button>
     <form id="query" role="search" autocomplete="off">
       <svg class="ic lens"><use href="#search"/></svg>
-      <input aria-label="Search NBA game logs" role="combobox" aria-autocomplete="list" aria-controls="suggestions" aria-expanded="false" spellcheck="false" id="input" placeholder="Search a player and number of games" value="Luka Doncic stats last 50 games" enterkeyhint="search">
+      <input aria-label="Search NBA game logs" role="combobox" aria-autocomplete="list" aria-controls="suggestions" aria-expanded="false" spellcheck="false" id="input" placeholder="Search a player or team" value="Luka Doncic stats last 50 games" enterkeyhint="search">
       <button type="button" id="clear" class="plain" aria-label="Clear search"><svg class="ic"><use href="#x"/></svg></button>
       <button class="submit" aria-label="Search" type="submit"><svg class="ic"><use href="#arrow"/></svg></button>
       <div id="suggestions" class="popup" role="listbox" hidden></div>
@@ -58,7 +59,7 @@
 <main class="shell">
   <p id="status" aria-live="polite">Loading NBA stats…</p>
   <div id="results" hidden>
-    <section class="profile" aria-label="Player averages">
+    <section class="profile" aria-label="Game summary">
       <svg class="pattern" viewBox="0 0 1360 178" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
         <defs>
           <pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse"><circle fill="white" cx="3" cy="3" r=".95"/></pattern>
@@ -130,10 +131,10 @@
 </main>
 <dialog id="about">
   <div class="dialog-head"><h2>Using CourtLog</h2><button class="plain" aria-label="Close" id="close"><svg class="ic"><use href="#x"/></svg></button></div>
-  <p>Start with a player, then add a count or “career”, home or road, and an optional opponent. Matchups include playoffs unless you choose a season type.</p>
+  <p>Start with a player or team. Team records include all available regular, playoff and play-in games by default. Put “with” or “without” before “vs” for your team and after it for the opponent.</p>
   <div id="examples"></div>
-  <p>“vs” matches either venue. An opposing player must have played against your player. “Without” means a teammate sat out, or an opponent sat out if you include “vs”. Only documented absences count; missing reports can leave gaps.</p>
-  <p>Filters apply before the game count. Click a column to sort or scroll sideways for more stats. Counts exclude games the player sat out, exhibitions, play-ins and NBA Cup finals.</p>
+  <p>“vs” matches either venue and requires an opposing player to have played. In player searches “without” means a teammate sat out, or an opponent sat out if you include “vs”. Only documented absences count; missing reports can leave gaps.</p>
+  <p>Filters apply before the game count. Click a column to sort or scroll sideways for more stats. Player logs exclude play-ins. Online updates extend player logs only. Team results require a new verified bundle.</p>
   <p>Percentages use combined attempts. A dash means a stat was unavailable or there were no attempts. Older seasons can have missing games or stats.</p>
   <div class="data-head"><h3>NBA game data</h3><span id="coverage"></span></div>
   <p>Logs: <a href="https://www.kaggle.com/datasets/eoinamoore/historical-nba-data-and-player-box-scores" target="_blank" rel="noopener">Eoin Moore’s NBA dataset</a>. Absence index adapted from <a href="https://github.com/sportsdataverse/hoopR-nba-stats-data" target="_blank" rel="noopener">SportsDataverse / hoopR NBA Stats</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>). Searches work offline. Online updates may omit inactive players.</p>

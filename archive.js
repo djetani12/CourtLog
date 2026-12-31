@@ -57,6 +57,26 @@ const Archive = (() => {
     }
     return rows;
   }
+  let teamIndex;
+  async function teamSelection(query) {
+    teamIndex ??= bundle ? bundle.teams : json('data/teams.json').catch(error=>{
+      teamIndex=null;
+      throw error;
+    });
+    const index=await teamIndex;
+    const people={};
+    const ids=new Set(query.conditions.map(c=>c.id));
+    if (query.opponent) ids.add(query.opponent);
+    await Promise.all([...ids].map(async id=>{
+      const confirmed=query.mode==='confirmed' && query.conditions.some(c=>c.id===id && c.kind==='without');
+      const [log,evidence]=await Promise.all([games(id),confirmed?absences(id):null]);
+      people[id]={played:log.filter(r=>r[0]<=index.through).concat(index.played[id]||[]),
+        missed:(evidence?.missed||[]).concat(index.missed[id]||[]), unavailable:confirmed&&!evidence.through};
+    }));
+    const log=await unpack(index.logs[query.subject]);
+    return {selected:Stats.selectTeam(log,query,people),through:index.through,first:log[0]?.[0],
+      unavailable:Object.values(people).some(p=>p.unavailable)};
+  }
   function dbRequest(request) {
     return new Promise((resolve,reject)=>{
       request.onsuccess = () => resolve(request.result);
@@ -190,6 +210,6 @@ const Archive = (() => {
     }
     return {changed,saved};
   }
-  return {init, games, absences, update, photo, logo, get teams(){return meta.teams;},
+  return {init, games, absences, teamSelection, update, photo, logo, get teams(){return meta.teams;},
     get players(){return players;}, get through(){return delta.through;}, get checked(){return delta.checked;}};
 })();

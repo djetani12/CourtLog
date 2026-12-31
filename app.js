@@ -11,13 +11,16 @@ function loadHistory() {
 let historyItems = loadHistory();
 let current, rows, summary, order, highlighted, request = 0, updating = false, pending = false;
 const presets = [10, 25, 50, 100];
-const examples = ['Luka Doncic last 25 games at home vs Warriors','Stephen Curry last 25 games without Draymond Green',
+const examples = ['Lakers record last 25 games vs Warriors with Stephen Curry','Luka Doncic last 25 games at home vs Warriors','Stephen Curry last 25 games without Draymond Green',
   'Luka Doncic vs Warriors without Stephen Curry','Michael Jordan playoff stats last 30 games'];
 const input = $('input');
 const formattedDate = (n, year=true) => new Date(n/10000|0,(n/100|0)%100-1,n%100)
   .toLocaleDateString('en-US',{month:'short',day:'numeric',year:year?'numeric':undefined});
-const rangeLabel = n => n == null ? 'Career' : 'Last '+n+' game'+(n===1?'':'s');
+const rangeLabel = n => n == null ? (current?.subject!=null?'All games':'Career') : 'Last '+n+' game'+(n===1?'':'s');
 const profileColors = {
+  DAL:['#176cb7','#05294e','#b7dcff'], DET:['#2058a4','#08254e','#ffb3bc'],
+  ORL:['#1474ad','#0a243f','#cbdef2'], PHI:['#125eaa','#092d65','#ffafbb'],
+  WAS:['#194777','#091e37','#ffc1ca'],
   LAL:['#6332a0','#321660','#ffc849'], BOS:['#0f835b','#003f35','#b2ecc8'],
   GSW:['#215fc6','#10295b','#ffc537'], DEN:['#244677','#0a1b34','#fec524'],
   MIL:['#187150','#073c31','#efe2c7'], OKC:['#1475bc','#083b74','#ff814c'],
@@ -75,15 +78,29 @@ function saveHistory(items) {
 }
 const playerById = id => Archive.players.find(p=>p.id===id);
 const initialQuery = {id:1629029,n:50,type:'regular'};
+const hasWithout=q=>q.conditions?.some(c=>c.kind==='without');
+const typesFor=q=>q.subject!=null?Stats.teamTypes:Stats.types;
+const subjectName=q=>q.subject!=null?Archive.teams[q.subject][1]:playerById(q.id).name;
 function filters(q) {
   const items=[];
+  function conditions(side) {
+    q.conditions?.forEach((c,i)=>{
+      if (c.side===side) items.push([i,c.kind+' '+playerById(c.id).name]);
+    });
+  }
   if (q.venue) items.push(['venue',q.venue==='home'?'At home':'On the road']);
+  conditions('subject');
   if (q.team!=null) items.push(['team','vs '+Archive.teams[q.team][1]]);
   if (q.opponent) items.push(['opponent','vs '+playerById(q.opponent).name]);
+  conditions('opponent');
   if (q.absent) items.push(['absent','without '+playerById(q.absent).name]);
   return items;
 }
 function queryFor(q) {
+  if (q.subject!=null) return [subjectName(q),'record',
+    {regular:'regular season',playoffs:'playoffs',both:'regular and playoffs',playin:'play-in',all:'combined'}[q.type],
+    q.n?'last '+q.n+' games':'',...filters(q).map(([,label])=>label),
+    hasWithout(q)&&q.mode==='career'?'(did not play for team)':''].filter(Boolean).join(' ');
   const season=q.type==='playoffs'?'playoff':q.type==='both'?'regular and playoff':
     q.team!=null || q.opponent ? 'regular season' : '';
   return [playerById(q.id).name,season,q.n==null?'career stats':'stats '+rangeLabel(q.n).toLowerCase(),
@@ -95,10 +112,18 @@ function renderFilters(q) {
   panel.hidden=!items.length;
   for (const [key,label] of items) {
     const button=document.createElement('button');
-    button.innerHTML=esc(label)+icon('x');
-    button.setAttribute('aria-label','Remove '+label);
+    const condition=q.conditions?.[key];
+    const chip=condition?(condition.side==='subject'?Archive.teams[q.subject][0]:
+      q.team==null?'Opponent':Archive.teams[q.team][0])+' · '+label:label;
+    button.innerHTML=esc(chip)+icon('x');
+    button.setAttribute('aria-label','Remove '+chip);
     button.onclick=()=>{
-      const next={...q,[key]:null};
+      const next={...q};
+      if (typeof key==='number') next.conditions=q.conditions.filter((_,i)=>i!==key);
+      else next[key]=null;
+      if (q.conditions && next.team==null && !next.opponent)
+        next.conditions=next.conditions.filter(c=>c.side==='subject');
+      if (q.conditions && !hasWithout(next)) next.mode='confirmed';
       if (key==='absent') next.side=null;
       // Don't silently turn "opponent out" into "teammate out".
       if (next.side==='opponent' && next.team==null && !next.opponent) next.absent=next.side=null;
@@ -106,10 +131,20 @@ function renderFilters(q) {
     };
     panel.append(button);
   }
-  if (items.length>1) {
+  if (hasWithout(q)) {
+    const mode=document.createElement('select');
+    mode.id='absenceMode';
+    mode.setAttribute('aria-label','Meaning of without');
+    mode.add(new Option('Confirmed absence','confirmed'));
+    mode.add(new Option('Did not play for team','career'));
+    mode.value=q.mode;
+    mode.onchange=()=>run({...q,mode:mode.value});
+    panel.append(mode);
+  }
+  if (items.length>1 || (q.conditions && items.length)) {
     const clear=document.createElement('button');
     clear.textContent='Clear filters';
-    clear.onclick=()=>run({id:q.id,n:q.n,type:q.type});
+    clear.onclick=()=>run(q.conditions?{subject:q.subject,n:q.n,type:q.type,conditions:[],mode:'confirmed'}:{id:q.id,n:q.n,type:q.type});
     panel.append(clear);
   }
 }
@@ -161,7 +196,8 @@ menu('history','recent',()=>{
   panel.innerHTML = '<div class="rec-head">Recent searches'+(historyItems.length?'<button id="erase">Clear all</button>':'')+'</div>';
   if (!historyItems.length) panel.innerHTML += '<p>Your searches will appear here.</p>';
   for (const q of historyItems) {
-    if (!playerById(q.id) || (q.opponent && !playerById(q.opponent)) || (q.absent && !playerById(q.absent))) continue;
+    if ((q.subject==null?!playerById(q.id):!Archive.teams[q.subject] || q.conditions.some(c=>!playerById(c.id))) ||
+      (q.opponent && !playerById(q.opponent)) || (q.absent && !playerById(q.absent))) continue;
     const el=document.createElement('button');
     el.innerHTML=icon('clock')+'<span>'+esc(queryFor(q))+'</span>';
     el.onclick=()=>run(q);
@@ -180,7 +216,7 @@ function option(target,label,active,callback) {
 }
 menu('season','typeList',()=>{
   $('typeList').innerHTML='';
-  for (const [id,name] of Object.entries(Stats.types)) {
+  for (const [id,name] of Object.entries(typesFor(current))) {
     option('typeList', name, id===current.type, ()=>run({...current,type:id}));
   }
 });
@@ -201,12 +237,8 @@ menu('range','ranges',()=>{
   $('custom').oninput=()=>$('custom').setCustomValidity('');
 });
 
-function renderProfile(evidence) {
-  const {id,n,type}=current, p=playerById(id);
-  renderFilters(current);
-  const team = p.team, [code,name]=Archive.teams[team];
-  const palette = profileColors[code] || ['#215ea9','#102d5f','#80c9ff'];
-  ['--bright','--dark','--stripe'].forEach((key,i)=>document.documentElement.style.setProperty(key,palette[i]));
+function playerProfile(p,team,name) {
+  const {n,type}=current;
   $('headshot').innerHTML = '<span>'+esc(p.name.split(' ').map(x=>x[0]).slice(0,2).join(''))+'</span>'+head(p.id);
   $('player').textContent=p.name;
   // Keep longer names on one line when there is room for the frozen column.
@@ -220,7 +252,28 @@ function renderProfile(evidence) {
   $('metrics').innerHTML = [1,2,3,4,5].map(i=>
     '<div class="metric" title="'+Stats.columns[i][1]+' per game"><strong>'+
     (summary?Stats.format(summary.avg[i],i,true):'—')+'</strong><span>'+Stats.columns[i][0]+'</span></div>').join('');
-  $('season').querySelector('span').textContent=Stats.types[type];
+}
+function teamProfile(team,name) {
+  const count=rows.length, {n,type}=current;
+  const games=count+' game'+(count===1?'':'s');
+  const span=n===count?'their last '+games:count+' qualifying game'+(count===1?'':'s');
+  const details=filters(current).map(([key,label])=>key==='venue'?label.toLowerCase():label);
+  $('headshot').innerHTML=badge(team)||'<span>'+esc(Archive.teams[team][0])+'</span>';
+  $('scope').textContent=Stats.teamTypes[type]+(count?' · '+summary.pct+' W%':'');
+  $('player').classList.remove('long');
+  $('player').textContent=['The '+name,count?'are '+summary.rec+' in '+span:'have no qualifying games',...details].join(' ')+'.';
+  $('team').replaceChildren();
+  $('metrics').replaceChildren();
+}
+function renderProfile(evidence) {
+  const {id,n,type,subject}=current, p=playerById(id);
+  renderFilters(current);
+  const team = subject??p.team, [code,name]=Archive.teams[team];
+  const palette = profileColors[code] || ['#215ea9','#102d5f','#80c9ff'];
+  ['--bright','--dark','--stripe'].forEach((key,i)=>document.documentElement.style.setProperty(key,palette[i]));
+  if (subject!=null) teamProfile(team,name);
+  else playerProfile(p,team,name);
+  $('season').querySelector('span').textContent=typesFor(current)[type];
   $('range').querySelector('span').textContent=rangeLabel(n);
   $('dates').hidden = !rows.length;
   if (rows.length) {
@@ -228,7 +281,14 @@ function renderProfile(evidence) {
     $('dates').textContent = (first!==last ? formattedDate(first,Math.floor(first/1e4)!==Math.floor(last/1e4))+' – ':'')+formattedDate(last);
   }
   const notes=[];
-  if (!p.count) notes.push('No recorded appearances for this player.');
+  if (subject!=null) {
+    notes.push('Team archive: '+(evidence.first?formattedDate(evidence.first)+' – '+formattedDate(evidence.through):'unavailable')+'. Historical coverage varies.');
+    if (hasWithout(current)) notes.push(current.mode==='career'?
+      'Verified participant lists only, from first to last recorded appearance (1996–97 onward). Includes games before joining or after leaving the team.':
+      'Confirmed absences only. Inactive and DNP reports are partial from 1996; play-ins use box-score reports only.');
+    if (evidence.unavailable) notes.push('Bundled inactive lists unavailable.');
+    if (n && rows.length<n) notes.push(rows.length+' of '+n+' requested games found.');
+  } else if (!p.count) notes.push('No recorded appearances for this player.');
   else if (!rows.length) notes.push(current.absent?'No confirmed matches.':'No matching games. Try another season or remove a filter.');
   else if (n && rows.length<n) notes.push(rows.length+' of '+n+' requested games found.');
   if (current.absent) {
@@ -246,22 +306,35 @@ function renderProfile(evidence) {
 }
 const headers = [['','Row'],['','Player image'],['NAME','Player name'],['DATE','Date'],['TM','Team'],['','Home or away'],['OPP','Opponent'], ...Stats.columns];
 const widths = [42,60,140,116,89,40,90,61,57,57,57,54,54,60,58,65,59,59,65,60,58,67,65,69,70,57,51,67];
-function colgroup() {
+const teamHeaders=[['#','Row'],['','Logo'],['TEAM','Team name'],headers[3],['REC','Game record'],
+  ...headers.slice(4,7),['RESULT','Result and final score'],['W%','Winning percentage'],...Stats.columns];
+function colgroup(widths) {
   return '<colgroup>'+widths.map(w=>'<col style="width:'+w+'px">').join('')+'</colgroup>';
 }
-function initTable() {
+function initTable(isTeam) {
+  $('results').classList.toggle('team-view',isTeam);
+  const columns=isTeam?teamHeaders:headers;
+  const group=colgroup(isTeam?[42,40,116,116,65,90,40,90,128,75,...widths.slice(7)]:widths);
   const table=$('viewport').querySelector('table');
-  const names='<tr>'+headers.map(([label,title])=>'<th scope="col">'+(label||title)+'</th>').join('')+'</tr>';
+  const names='<tr>'+columns.map(([label,title])=>'<th scope="col">'+(label||title)+'</th>').join('')+'</tr>';
   $('accessible').innerHTML=names;
-  table.insertAdjacentHTML('afterbegin', colgroup());
-  $('columns').innerHTML='<table>'+colgroup()+'<thead><tr>'+headers.map(([label,title],i)=>
-    '<th scope="col">'+(label && i!==2 ? '<button data-idx="'+i+'" title="'+title+'">'+label+icon('sort')+'</button>' : label)+'</th>').join('')+'</tr></thead></table>';
+  table.querySelector('colgroup')?.remove();
+  table.insertAdjacentHTML('afterbegin',group);
+  $('columns').innerHTML='<table>'+group+'<thead><tr>'+columns.map(([label,title],i)=>
+    '<th scope="col">'+(label && i>2 ? '<button data-idx="'+i+'" title="'+title+'">'+label+icon('sort')+'</button>' : label)+'</th>').join('')+'</tr></thead></table>';
   $('columns').onclick = ev=>{
     const btn=ev.target.closest('button');
     if(!btn) return;
     const col=+btn.dataset.idx;
-    order={col,dir:order.col===col?-order.dir:(col===4||col===6?1:-1)};
-    const value = row=>col>=7 ? row.stats[col-7] : col===3 ? row.raw[0] : Archive.teams[row.raw[col===4?2:3]][0];
+    const field=columns[col][0];
+    order={col,dir:order.col===col?-order.dir:(field==='TM'||field==='OPP'?1:-1)};
+    const value = ({raw,stats})=>{
+      if (field==='DATE') return raw[0];
+      if (field==='TM'||field==='OPP') return Archive.teams[raw[field==='TM'?2:3]][0];
+      if (field==='REC'||field==='W%') return Number(raw[21]>0);
+      if (field==='RESULT') return raw[21];
+      return stats[col-(isTeam?10:7)];
+    };
     rows.sort((a,b)=>{
       const x=value(a),y=value(b);
       if (x==null || y==null) return (x==null)-(y==null);
@@ -321,41 +394,62 @@ function cells(stats,average=false) {
   return stats.map((val,i)=>'<td>'+Stats.format(val,i,average)+'</td>').join('');
 }
 function renderTable() {
-  const p=playerById(current.id);
-  const imageCell = head(p.id);
-  const player = link('player/'+p.id,esc(p.name));
-  $('rows').innerHTML=rows.map(({raw:[d,id,tm,opp,home],stats},i)=>{
+  const {subject}=current, isTeam=subject!=null;
+  const imageCell = isTeam?badge(subject):head(current.id);
+  const name=esc(subjectName(current));
+  const player = isTeam?(subject<30?link('team/'+(1610612737+subject),nickname(subject)):name):
+    link('player/'+current.id,name);
+  $('rows').innerHTML=rows.map(({raw,stats},i)=>{
+    const [d,id,tm,opp,home]=raw;
     const away=Archive.teams[home?opp:tm][0], local=Archive.teams[home?tm:opp][0];
     const game='game/'+away.toLowerCase()+'-vs-'+local.toLowerCase()+'-'+String(id).padStart(10,'0')+'/box-score';
-    return '<tr><td>'+(i+1)+'</td><td>'+imageCell+'</td><td>'+player+'</td><td>'+link(game,Stats.date(d))+
-      '</td><td>'+teamLink(tm)+'</td><td>'+(home?'vs':'@')+'</td><td>'+teamLink(opp)+'</td>'+cells(stats)+'</tr>';
+    const result=isTeam?gameResult(raw):null;
+    return '<tr><td>'+(i+1)+'</td><td>'+imageCell+'</td><td>'+player+'</td><td>'+link(game,Stats.date(d))+'</td>'+
+      (isTeam?'<td>'+result.rec+'</td>':'')+'<td>'+teamLink(tm)+'</td><td>'+(home?'vs':'@')+'</td><td>'+teamLink(opp)+'</td>'+
+      (isTeam?'<td>'+link(game,result.score)+'</td><td>'+result.pct+'</td>':'')+cells(stats)+'</tr>';
   }).join('');
   $('summary').innerHTML = [['Average',summary.avg],['Total',summary.total]].map(([label,stats],i)=>
-    '<tr><td></td><td></td><th scope="row">'+label+'</th><td colspan="4"></td>'+cells(stats,i===0)+'</tr>').join('');
+    '<tr><td></td><td></td><th scope="row">'+label+'</th>'+
+    (isTeam?'<td></td><td>'+summary.rec+'</td><td colspan="4"></td><td>'+summary.pct+'</td>':'<td colspan="4"></td>')+
+    cells(stats,i===0)+'</tr>').join('');
+  const target=':nth-child('+(order.col+1)+')';
+  $('sortStyle').textContent='#columns th'+target+',#rows td'+target+
+    '{background:var(--dark);color:white} #rows td'+target+' a {color:inherit}';
   for (const button of $('columns').querySelectorAll('button')) {
     const active=order.col===+button.dataset.idx;
     button.parentElement.setAttribute('aria-sort',!active?'none':order.dir===1?'ascending':'descending');
   }
   sync();
 }
+const nickname=team=>Archive.teams[team][0]==='POR'?'Trail Blazers':Archive.teams[team][1].split(' ').at(-1);
+function gameResult(raw) {
+  return {...Stats.record([raw]),score:(raw[21]>0?'W ':'L ')+raw[6]+'-'+raw[22]};
+}
+async function playerSelection(query) {
+  const {id,opponent,absent}=query;
+  const [games,opposing,played,evidence]=await Promise.all([
+    Archive.games(id),opponent?Archive.games(opponent):[],absent?Archive.games(absent):[],
+    absent?Archive.absences(absent):{}
+  ]);
+  return {...evidence,selected:Stats.select(games,query,{opposing,played,missed:evidence.missed})};
+}
 async function run(query,remember=true) {
-  const {id,n,opponent,absent}=query;
+  const {n,subject}=query;
   const token=++request;
   pending=true;
   closeMenus();
   try {
     const through=Archive.through;
-    const [games,opposing,played,evidence]=await Promise.all([
-      Archive.games(id),opponent?Archive.games(opponent):[],absent?Archive.games(absent):[],
-      absent?Archive.absences(absent):{}
-    ]);
+    const evidence=await (subject!=null?Archive.teamSelection(query):playerSelection(query));
     if (token!==request) return;
     if (through!==Archive.through) return run(query,remember);
+    if (!current || (current.subject!=null)!==(subject!=null)) initTable(subject!=null);
     current=query;
     order={col:3,dir:1};
-    const selected=Stats.select(games,query,{opposing,played,missed:evidence.missed});
+    const {selected}=evidence;
     rows=selected.map(raw=>({raw,stats:Stats.stats(raw.slice(5))}));
     summary=rows.length?Stats.summarize(selected):null;
+    if (subject!=null && summary) Object.assign(summary,Stats.record(selected));
     $('status').hidden=true;
     $('results').hidden=false;
     renderProfile(evidence);
@@ -369,11 +463,12 @@ async function run(query,remember=true) {
       input.value=queryFor(query);
       input.blur();
       $('clear').hidden=false;
-      const same=item=>['id','n','type','venue','team','opponent','absent','side'].every(key=>(item[key]??null)===(query[key]??null));
+      const same=item=>JSON.stringify(item.conditions)===JSON.stringify(query.conditions) &&
+        ['subject','mode','id','n','type','venue','team','opponent','absent','side'].every(key=>(item[key]??null)===(query[key]??null));
       saveHistory([query,...historyItems.filter(item=>!same(item))].slice(0,15));
       window.scrollTo(0,0);
     }
-    document.title=playerById(id).name+' · '+rangeLabel(n)+' · CourtLog';
+    document.title=subjectName(query)+' · '+rangeLabel(n)+' · CourtLog';
   } catch (err) {
     if (token!==request) return;
     console.error(err);
@@ -385,19 +480,37 @@ async function run(query,remember=true) {
   }
 }
 
-$('export').onclick = ()=>{
-  const {id,n,type}=current, p=playerById(id);
+function playerCSV() {
+  const p=playerById(current.id);
   const lines=[['#','NAME','DATE','TM','VENUE','OPP',...Stats.columns.map(c=>c[0])]];
   rows.forEach(({raw:[d,,tm,opp,home],stats},i)=>lines.push([i+1,p.name,Stats.date(d),
     Archive.teams[tm][0],home?'vs':'@',Archive.teams[opp][0],...stats.map((x,j)=>Stats.format(x,j))]));
   lines.push(['','Average','','','','',...summary.avg.map((x,i)=>Stats.format(x,i,true))],
              ['','Total','','','','',...summary.total.map((x,i)=>Stats.format(x,i))]);
+  return lines;
+}
+function teamCSV() {
+  const lines=[teamHeaders.slice(2).map(([label])=>label||'VENUE')];
+  lines[0].unshift('#');
+  rows.forEach(({raw,stats},i)=>{
+    const {rec,score,pct}=gameResult(raw);
+    lines.push([i+1,nickname(raw[2]),Stats.date(raw[0]),rec,Archive.teams[raw[2]][0],
+      raw[4]?'vs':'@',Archive.teams[raw[3]][0],score,pct,...stats.map((x,j)=>Stats.format(x,j))]);
+  });
+  for (const [label,stats] of [['Average',summary.avg],['Total',summary.total]])
+    lines.push(['',label,'',summary.rec,'','','','',summary.pct,...stats.map((x,i)=>Stats.format(x,i,label==='Average'))]);
+  return lines;
+}
+$('export').onclick = ()=>{
+  const {n,type,subject}=current;
+  const lines=subject!=null?teamCSV():playerCSV();
   const quote = v => '"'+String(v).replaceAll('"','""')+'"';
   const content=lines.map(line=>line.map(quote).join(',')).join('\r\n');
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob(['\ufeff',content],{type:'text/csv;charset=utf-8'}));
   const suffix=filters(current).map(([,label])=>Stats.normalize(label));
-  a.download=[Stats.normalize(p.name),type,n??'career',...suffix].join('-')+'.csv';
+  if (hasWithout(current)) suffix.push(current.mode);
+  a.download=[Stats.normalize(subjectName(current)),type,n??(subject!=null?'all':'career'),...suffix].join('-')+'.csv';
   a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),2000);
 };
@@ -439,7 +552,6 @@ async function start() {
   input.disabled=true;
   $('refreshData').disabled=true;
   await Archive.init();
-  initTable();
   reportCoverage();
   await run(initialQuery,false);
   input.disabled=false;
