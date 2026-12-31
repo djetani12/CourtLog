@@ -94,6 +94,7 @@
       <div class="metrics" id="metrics"></div>
     </section>
 
+    <p id="periodSummary" hidden></p>
     <section class="log" aria-labelledby="logTitle">
       <div class="toolbar">
         <div class="heading"><h2 id="logTitle">Game Log</h2><span id="dates"></span></div>
@@ -109,6 +110,7 @@
           <button class="control" id="export" title="Export CSV" aria-label="Export CSV"><svg class="ic"><use href="#download"/></svg><span>Export CSV</span></button>
         </div>
       </div>
+      <div id="playerPeriods" class="periods" role="group" aria-label="Player period" hidden></div>
       <div id="filters" role="group" aria-label="Game filters" hidden></div>
       <div id="notice" role="status" hidden></div>
       <div id="tableArea">
@@ -138,8 +140,8 @@
   <div class="dialog-head"><h2>Using CourtLog</h2><button class="plain" aria-label="Close" id="close"><svg class="ic"><use href="#x"/></svg></button></div>
   <p>Start with a player or team. Team records include all available regular, playoff and play-in games by default. Put “with” or “without” before “vs” for your team and after it for the opponent.</p>
   <div id="examples"></div>
-  <p>“vs” matches either venue and requires an opposing player to have played. In player searches “without” means a teammate sat out, or an opponent sat out if you include “vs”. Only documented absences count; missing reports can leave gaps.</p>
-  <p>Filters apply before the game count. Click a column to sort or scroll sideways for more stats. Open a date or team result for a game in a new tab. Player logs exclude play-ins. Online updates extend player logs only. Team results require a new verified bundle.</p>
+  <p>“vs” matches either venue and requires an opposing player to have played. Player conditions use the whole game, even in a quarter or half. Only documented absences count; missing reports can leave gaps.</p>
+  <p>Filters apply before the game count. Click a column to sort or scroll sideways for more stats. Open a date or team result for a game in a new tab. Player quarters and halves include play-ins by default. Halves exclude overtime. Online updates extend player logs only. Team results require a new verified bundle.</p>
   <p>Percentages use combined attempts. A dash means a stat was unavailable or there were no attempts. Older seasons can have missing games or stats.</p>
   <div class="data-head"><h3>NBA game data</h3><span id="coverage"></span></div>
   <p>Logs: <a href="https://www.kaggle.com/datasets/eoinamoore/historical-nba-data-and-player-box-scores" target="_blank" rel="noopener">Eoin Moore’s NBA dataset</a>. Game pages and absence index adapted from <a href="https://github.com/sportsdataverse/hoopR-nba-stats-data" target="_blank" rel="noopener">SportsDataverse / hoopR NBA Stats</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>). Searches work offline. Online updates may omit inactive players.</p>

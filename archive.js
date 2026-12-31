@@ -5,7 +5,7 @@ const Archive = (() => {
   const chunks = new Map(), urls = new Map();
   const source = 'https://www.kaggle.com/api/v1/datasets/download/eoinamoore/historical-nba-data-and-player-box-scores/PlayerStatistics.csv';
   let meta, players, delta, database, pictures, absenceIndex, reserves;
-  const bytes = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  const bytes = b64 => Uint8Array.fromBase64 ? Uint8Array.fromBase64(b64) : Uint8Array.from(atob(b64), c => c.charCodeAt(0));
   function asset(path) {
     if (!bundle) return path;
     if (!urls.has(path)) {
@@ -65,12 +65,72 @@ const Archive = (() => {
     });
     return teamIndex;
   }
+  const shards=new Map(), groups=new Map();
+  function cached(cache,key,limit,load) {
+    const value=cache.get(key) || load().catch(error=>{
+      if (cache.get(key)===value) cache.delete(key);
+      throw error;
+    });
+    cache.delete(key);
+    cache.set(key,value);
+    if (cache.size>limit) cache.delete(cache.keys().next().value);
+    return value;
+  }
+  function gameGroup(group) {
+    return cached(groups,group,24,async()=>{
+      const part=group%64;
+      const shard=await cached(shards,part,64,async()=>bundle?
+        JSON.parse(document.getElementById('games-'+part).textContent):json('data/games/'+part+'.json'));
+      return unpack(shard[group]);
+    });
+  }
+  async function playerSelection(q,active=()=>true) {
+    const index=['playin','all'].includes(q.type)?await teamArchive():null;
+    const conditions=q.conditions?.slice() || [];
+    if (q.absent) conditions.push({id:q.absent,kind:'without',side:q.side});
+    const people={};
+    let coverage={};
+    async function log(id) {
+      const rows=await Archive.games(id);
+      if (!index?.played[id]) return rows;
+      const merged=new Map(index.played[id].map(r=>[r[1],r]));
+      for (const r of rows) merged.set(r[1],r);
+      return [...merged.values()].sort((a,b)=>a[0]-b[0]);
+    }
+    const primary=await log(q.id);
+    const tests=q.opponent?[...conditions,{id:q.opponent}]:conditions;
+    await Promise.all(tests.map(async ({id,kind})=>{
+      const evidence=kind==='without'?await absences(id):null;
+      if (evidence && (!coverage.missed || !evidence.through)) coverage=evidence;
+      people[id]={played:await log(id),missed:(evidence?.missed||[]).concat(index?.missed[id]||[])};
+    }));
+    const candidates=Stats.selectTeam(primary,{...q,conditions,n:null},people);
+    const selected=[];
+    let skipped=0;
+    // Scan newest batches first. Only access the subject's aligned box row.
+    for (let end=candidates.length;end>0 && active();end-=64) {
+      const batch=candidates.slice(Math.max(0,end-64),end).reverse();
+      const boxes=await Promise.all(batch.map(async row=>{
+        if (!q.period && row.length===22) return row.slice(5);
+        const [date,gid,team,opp,h]=row;
+        if (q.period && date<19961001) return;
+        const box=(await gameGroup(Math.floor(gid/100)))[gid];
+        if (box?.date!==date || box.sides[h].team!==team || box.sides[1-h].team!==opp) return;
+        const side=box.sides[h];
+        return q.period?Stats.periodStats(side,q.id,q.period):side.full?.[side.ids.indexOf(q.id)];
+      }));
+      for (const [i,stats] of boxes.entries()) {
+        if (stats===undefined) skipped++;
+        else if (stats) selected.push(batch[i].slice(0,5).concat(stats));
+        if (selected.length===q.n) break;
+      }
+      if (selected.length===q.n) break;
+    }
+    return {...coverage,selected:selected.reverse(),skipped};
+  }
   async function game(id) {
-    const group=Math.floor(id/100);
-    const part=group%64;
-    const shard=bundle ? JSON.parse(document.getElementById('games-'+part).textContent)
-      : await json('data/games/'+part+'.json');
-    const game=(await unpack(shard[group]))[id];
+    const raw=(await gameGroup(Math.floor(id/100)))[id];
+    const game=raw && {...raw,sides:raw.sides.map(side=>({...side}))};
     if (!game) {
       // An incremental update only provides player rows. Never infer a final from them.
       const rows=Object.entries(delta.logs).flatMap(([pid,log])=>log.filter(r=>r[1]===id).map(r=>[+pid,r]));
@@ -240,6 +300,6 @@ const Archive = (() => {
     }
     return {changed,saved};
   }
-  return {init, games, game, absences, teamSelection, update, photo, logo, get teams(){return meta.teams;},
+  return {init, playerSelection, games, game, absences, teamSelection, update, photo, logo, get teams(){return meta.teams;},
     get players(){return players;}, get through(){return delta.through;}, get checked(){return delta.checked;}};
 })();

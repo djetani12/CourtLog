@@ -123,3 +123,88 @@ test('all shards: stable IDs, line scores, participant alignment and OT boundari
   }
   assert.ok(count>=71891);
 });
+
+async function playerLog(text) {
+  await ready;
+  const result=Stats.resolve(Stats.parse(text),archive.players,archive.teams);
+  assert.ok(result.query,result.error || text);
+  return archive.playerSelection(result.query);
+}
+
+test('period syntax and season defaults do not consume counts or team names',()=>{
+  for (const [period,phrase] of Object.entries(Stats.periods)) {
+    const ordinal=['','1st','2nd','3rd','4th'][period[0]];
+    for (const alias of [period,period[1]+period[0],phrase,ordinal+' '+phrase.split(' ')[1]]) {
+      const q=Stats.parse(alias.toUpperCase()+' Stephen Curry last 12345 home games vs 76ers');
+      assert.deepEqual([q.period,q.type,q.n,q.venue,q.opponents[0]],[period,'all',12345,'home','76ers']);
+    }
+  }
+  for (const [season,type] of [['regular season','regular'],['playoff','playoffs'],['regular and playoffs','both'],['play-in','playin']]) {
+    const q=Stats.parse('Steph career '+season+' H2');
+    assert.deepEqual([q.type,q.explicit,q.n],[type,true,null]);
+  }
+  assert.equal(Stats.parse('Steph 1Q second half').valid,false);
+});
+
+test('half participation, unavailable quarters, unknowns, overtime and rate denominators',()=>{
+  const a=[91,0,1,1,0,0,0,2,0,1,0,0,0,1,0,1,null];
+  const b=[99,6,2,0,1,0,2,3,1,2,1,2,1,1,1,0,3];
+  const side={ids:[1],periods:[[null],[a],[a],[b],[b]]};
+  const split=p=>Stats.periodStats(side,1,p);
+  assert.equal(split('1Q'),null);
+  assert.equal(split('1H'),a);
+  assert.equal(split('2Q')[1],0);
+  assert.equal(split('3Q'),a);
+  assert.equal(split('4Q'),b);
+  assert.deepEqual(split('2H'),[190,6,3,1,1,0,2,5,1,3,1,2,1,2,1,1,null]);
+  const row=r=>[0,0,0,0,0,...r];
+  const {avg,total,partial}=Stats.periodSummary([row(a),row(b)]);
+  assert.ok(partial);
+  assert.equal(avg[0],190/120);
+  assert.equal(avg[1],3);
+  assert.equal(total[8],40);
+  assert.equal(avg[15],600/(2*(5+0.44*2)));
+  assert.equal(avg[20],3);
+  side.periods[3]=null;
+  assert.equal(split('2H'),undefined);
+  side.periods[3]=[[...b]];
+  side.periods[3][0][7]=null;
+  assert.equal(Stats.periodSummary([row(a),row(split('2H'))]).avg[8],0);
+});
+
+test('December 2026 Curry references and last 25 period appearances match game boxes',async()=>{
+  const days=[27,25,23,20,18,14,12,10,7];
+  const opponents='MIN DEN LAC MIL TOR MEM CLE DEN NOP'.split(' ');
+  for (const [period,expected,totals] of [
+    ['1Q',[[5,2,0],[6,2,1],[8,2,1],[5,1,0],[0,2,1],[15,2,1],[2,0,0],[3,1,4],[9,0,0]],[127,27,23]],
+    ['2H',[[8,4,4],[12,1,1],[21,5,1],[21,1,2],[19,3,4],[18,2,2],[15,4,2],[17,0,1],[26,2,1]],[407,49,47]]
+  ]) {
+    const {selected,skipped}=await playerLog('Stephen Curry stats last 25 games in '+Stats.periods[period]);
+    assert.equal(selected.length,25);
+    assert.equal(skipped,0);
+    assert.deepEqual(Stats.periodSummary(selected).total.slice(1,4),totals);
+    assert.equal(selected.at(-10)[0],period==='1Q'?20261111:20261109);
+    for (const [i,row] of selected.slice(-9).reverse().entries()) {
+      assert.deepEqual([row[0],archive.teams[row[3]][0],...row.slice(6,9)],[20261200+days[i],opponents[i],...expected[i]]);
+      const side=(await get(row[1])).sides[row[4]], j=side.ids.indexOf(201939);
+      const box=period==='1Q'?side.periods[0][j]:side.periods[2][j].map((v,k)=>{
+        const other=side.periods[3][j][k];
+        return v==null || other==null?null:v+other;
+      });
+      assert.deepEqual([...row.slice(5)],[...box]);
+    }
+  }
+});
+
+test('period filters join both sides before limiting; 005 rows come from game boxes',async()=>{
+  const dates=async text=>Array.from((await playerLog(text)).selected,r=>r[0]);
+  assert.deepEqual(await dates('Luka last 2 games 1Q with Austin Reaves vs Warriors with Stephen Curry'),[20261021,20261030]);
+  assert.deepEqual(await dates('Luka last 25 games second half on the road vs Warriors without Stephen Curry'),
+    [20190323,20191228,20200114,20260228]);
+  assert.deepEqual(await dates('Steph playoff 3Q without Draymond Green'),[20160613,20230420]);
+  assert.deepEqual(await dates('Steph 1H last 1 at home vs Luka'),[20261030]);
+  const playins=(await playerLog('Stephen Curry play-in games second half stats')).selected;
+  assert.equal(new Set(playins.map(r=>r[1])).size,6);
+  assert.ok(playins.every(r=>r.length===22 && Math.floor(r[1]/1e7)===5));
+  assert.equal((await playerLog('Bill Russell last 5 games Q2')).selected.length,0);
+});

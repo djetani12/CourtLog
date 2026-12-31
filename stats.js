@@ -23,9 +23,20 @@ const Stats = (() => {
     const keys = [...new Set([name,alias,...(aliases[id] || [])].filter(Boolean).map(normalize))];
     return {id,name,team,jersey,position,first,last,count,keys};
   }
+  const periods={'1Q':'first quarter','2Q':'second quarter','3Q':'third quarter','4Q':'fourth quarter',
+    '1H':'first half','2H':'second half'};
   function parse(text) {
-    const q = text.trim().replace(/(\d),(?=\d{3}\b)/g,'$1');
+    const periodsFound=[];
+    const q = text.replace(/\b(?:the\s+)?(full\s+game(?:\s+log)?|[1-4]q|q[1-4]|[12]h|h[12]|(?:first|second|1st|2nd)\s+half|(?:first|second|third|fourth|1st|2nd|3rd|4th)\s+quarter)\b/gi,(_,phrase)=>{
+      const word=phrase.toLowerCase().split(/\s+/)[0];
+      const num=word.match(/\d/)?.[0] || ['','first','second','third','fourth'].indexOf(word);
+      periodsFound.push(word==='full'?null:num+(/h(?:alf)?$|^h/i.test(phrase)?'H':'Q'));
+      return ' ';
+    }).trim().replace(/(\d),(?=\d{3}\b)/g,'$1');
     const invalid = error => ({valid:false,error});
+    if (periodsFound.length>1) return invalid('Choose one quarter or half.');
+    const period=periodsFound[0];
+    const allTypes=/\ball game types\b/i.test(q);
     const counts = q.match(/(?<![\p{L}\d])[-+]?(?:\d*\.)?\d+(?![\p{L}\d])/gu) || [];
     const career = /\b(career|all games)\b/i.test(q);
     const n = counts.length ? Number(counts[0]) : career ? null : 50;
@@ -36,9 +47,10 @@ const Stats = (() => {
     if (home && road) return invalid('Choose home or road, not both.');
     const regular = /\bregular\b/i.test(q), playoffs = /\b(playoffs?|postseason)\b/i.test(q);
     const playin = /\bplay[- ]?ins?\b/i.test(q);
+    const explicit=regular || playoffs || playin || allTypes || /\b(both|combined)\b/i.test(q);
     if (playin && regular!==playoffs) return invalid('Choose play-in only or all three game types.');
     const broad = /\bdid not play for team\b/i.test(q);
-    const clean = q.replace(/['’]s\b/gi,'')
+    const clean = q.replace(/\ball game types\b/gi,' ').replace(/['’]s\b/gi,'')
       .replace(/\b(?:and|\+|&|\/)\s*(?=play[- ]?ins?\b)/gi,' ')
       .replace(/\b(?:did not play for team|play[- ]?ins?|records?|all[- ]time)\b/gi,' ')
       .replace(/\b(?:at\s+)?home\b|\b(?:on\s+(?:the\s+)?)?(?:road|away)\b/gi,' ')
@@ -60,7 +72,9 @@ const Stats = (() => {
     if (playoffs) type='playoffs';
     if ((regular && playoffs) || /\b(both|combined)\b/i.test(q)) type='both';
     const teamType=playin?(regular&&playoffs?'all':'playin'):regular||playoffs||/\bboth\b/i.test(q)?type:'all';
-    return {valid:true,name,n,type,venue:home?'home':road?'road':null,opponents,without,
+    if (allTypes || (period && !explicit) || (playin && regular)) type='all';
+    else if (playin) type='playin';
+    return {valid:true,name,n,type,period,explicit,venue:home?'home':road?'road':null,opponents,without,
       clauses,teamType,teamCount:counts.length?n:null,broad,playin};
   }
   function find(players, name) {
@@ -104,7 +118,7 @@ const Stats = (() => {
   // other names and all qualifiers survive even when two names are ambiguous.
   function resolve(parsed, players, teams, picks={}) {
     if (!parsed.valid) return {error:parsed.error};
-    const {name,n,type,venue,opponents,without}=parsed;
+    const {name,n,type,venue,opponents}=parsed;
     const clubs=teamMatches(teams,name);
     if (picks[0]?.team!=null || (!picks[0] && clubs.length)) {
       const choices=[...clubs,...find(players,name)].sort((a,b)=>b.score-a.score);
@@ -114,12 +128,13 @@ const Stats = (() => {
       const subject=picks[0] || choices[0];
       if (subject.team!=null) return resolveTeam(parsed,players,teams,picks,subject,exact.length?exact:choices);
     }
-    if (parsed.playin || parsed.broad || parsed.clauses?.some(c=>c.kind==='with'))
+    if (parsed.broad)
       return {error:'Start with a team for these filters.'};
-    if (parsed.clauses?.filter(c=>c.kind==='without').length>1) return {error:'Choose one absent player.'};
     const query={n,type,venue,team:null,opponent:null,absent:null,side:null};
-    const slots=[['Player',name], ...opponents.map(term=>['Opponent',term])];
-    if (without!==null) slots.push(['Absent player',without]);
+    if (parsed.period) query.period=parsed.period;
+    if (parsed.explicit) query.explicit=true;
+    const conditions=[];
+    const slots=[['Player',name], ...parsed.clauses.map(c=>[c.kind==='vs'?'Opponent':'Filter player',c.term])];
     let suggestion;
     for (const [index,[label,term]] of slots.entries()) {
       const matchup=label==='Opponent';
@@ -133,8 +148,8 @@ const Stats = (() => {
       if (!picks[index] && choices.length>1 && (choice.score<10 || choices[1].score===10)) return suggestion;
       if (index===0) query.id=choice.p.id;
       else if (!matchup) {
-        query.absent=choice.p.id;
-        query.side=opponents.length?'opponent':'teammate';
+        const {kind,side}=parsed.clauses[index-1];
+        conditions.push({kind,side,id:choice.p.id});
       } else if (choice.team!=null) {
         if (query.team!=null) return {error:'Choose only one opposing team.'};
         query.team=choice.team;
@@ -143,13 +158,20 @@ const Stats = (() => {
         query.opponent=choice.p.id;
       }
     }
-    if (query.id===query.opponent || query.id===query.absent)
-      return {error:'Choose someone other than the player whose log you want.'};
-    if (query.absent && query.absent===query.opponent)
-      return {error:'The same opponent cannot both play and be absent.'};
+    const ids=conditions.map(c=>c.id);
+    if (new Set(ids).size!==ids.length || ids.includes(query.id) || ids.includes(query.opponent))
+      return {error:'Use one condition per player.'};
+    // Keep the original single-absence shape for saved searches and callers.
+    if (conditions.length===1 && conditions[0].kind==='without' &&
+        (conditions[0].side==='opponent' || !opponents.length)) {
+      query.absent=conditions[0].id;
+      query.side=opponents.length?'opponent':'teammate';
+    } else if (conditions.length) query.conditions=conditions;
+    if (query.id===query.opponent) return {error:'Choose a different opposing player.'};
     return {...suggestion,query};
   }
   function resolveTeam(parsed,players,teams,picks,subject,choices) {
+    if (parsed.period) return {error:'Choose a player for quarter or half logs.'};
     const query={subject:subject.team,n:parsed.teamCount,type:parsed.teamType,venue:parsed.venue,
       team:null,opponent:null,conditions:[],mode:parsed.broad?'career':'confirmed'};
     let suggestion={index:0,label:'Team',choices};
@@ -200,7 +222,7 @@ const Stats = (() => {
       };
     });
     const prefixes={regular:[2],playoffs:[4],both:[2,4],playin:[5],all:[2,4,5]};
-    const matches=games.filter(row=>row[2]===q.subject && row[2]!==row[3] &&
+    const matches=games.filter(row=>(q.subject==null || row[2]===q.subject) && row[2]!==row[3] &&
       prefixes[q.type].includes(Math.floor(row[1]/1e7)) &&
       (!q.venue || row[4]===Number(q.venue==='home')) &&
       (q.team==null || row[3]===q.team) && tests.every(test=>test(row)));
@@ -239,6 +261,40 @@ const Stats = (() => {
     return [sec==null ? null : sec/60, pts, reb, ast, stl, blk, fgm, fga, pct(fgm,fga),
       tpm,tpa,pct(tpm,tpa),ftm,fta,pct(ftm,fta),ts,oreb,dreb,tov,pf,pm];
   }
+  // undefined: missing coverage; null: verified nonappearance.
+  function periodStats(side,id,period) {
+    const index=side?.ids.indexOf(id);
+    if (index==null || index<0) return;
+    const quarters=period==='1H'?[0,1]:period==='2H'?[2,3]:[Number(period[0])-1];
+    let result=null;
+    for (const q of quarters) {
+      const row=side.periods?.[q]?.[index];
+      if (row===undefined || (row!==null && row.length!==17)) return;
+      if (row===null) continue;
+      result=result===null?row:result.map((v,i)=>v==null || row[i]==null?null:v+row[i]);
+    }
+    return result;
+  }
+  function periodSummary(rows) {
+    const counts=Array(17).fill(0), sums=Array(17).fill(null);
+    for (const row of rows) row.slice(5).forEach((v,i)=>{
+      if (v!=null) { sums[i]=(sums[i]??0)+v; counts[i]++; }
+    });
+    const total=stats(sums), avg=total.slice();
+    // Each rate needs a common sample for its numerator and denominator.
+    const rates={8:[6,7],11:[8,9],14:[10,11],15:[1,7,11]};
+    let field=0;
+    for (let i=0;i<total.length;i++) {
+      if (rates[i]) {
+        const complete=rows.filter(row=>rates[i].every(j=>row[j+5]!=null));
+        avg[i]=total[i]=complete.length?summarize(complete).total[i]:null;
+      } else {
+        if (counts[field]) avg[i]/=counts[field];
+        field++;
+      }
+    }
+    return {avg,total,partial:counts.some(n=>n<rows.length)};
+  }
   function summarize(rows) {
     const sums = Array(17).fill(0);
     for (const row of rows) {
@@ -258,6 +314,6 @@ const Stats = (() => {
     return sign + (decimal ? (Math.round((Math.abs(n)+1e-10)*10)/10 * Math.sign(n)).toFixed(1) : Math.round(n));
   }
   const date = d => Math.floor(d/100)%100+'/'+d%100+'/'+Math.floor(d/10000);
-  return {columns, types, teamTypes, normalize, player, parse, find, resolve, select, selectTeam, record, stats, summarize, format, date};
+  return {periods, periodStats, periodSummary, columns, types, teamTypes, normalize, player, parse, find, resolve, select, selectTeam, record, stats, summarize, format, date};
 })();
 if (typeof module !== 'undefined') module.exports = Stats;

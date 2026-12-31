@@ -422,3 +422,10 @@ dialog p{font-size:14px;line-height:1.55;color:#626778;margin:12px 0}
   #game .boxes .game-scroll:not([aria-label="Team"]) table{min-width:880px}
   #game .boxes .game-scroll:not([aria-label="Team"]) th:first-child{width:min(36vw,160px);padding-left:11px}
 }
+
+#playerPeriods{margin:0 12px 14px;max-width:calc(100% - 24px);background:#f5f6fa}
+#playerPeriods button{height:32px;width:clamp(31px,7vw,62px);font-size:13px}
+#playerPeriods button:first-child{width:78px}
+#playerPeriods button[aria-pressed=true]{background:var(--dark);color:white}
+#periodSummary{background:var(--dark);color:white;font-size:14px;line-height:1.5;margin:-21px 0 18px;padding:12px 20px;border-radius:0 0 18px 18px}
+.profile:has(+ #periodSummary:not([hidden])){margin-bottom:21px;border-bottom-left-radius:0;border-bottom-right-radius:0}
