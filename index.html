@@ -38,8 +38,8 @@
     </button>
     <form id="query" role="search" autocomplete="off">
       <svg class="ic lens"><use href="#search"/></svg>
-      <input aria-label="Search NBA game logs" role="combobox" aria-autocomplete="list" aria-controls="suggestions" aria-expanded="false" spellcheck="false" id="input" placeholder="Search a player or team" value="Luka Doncic stats last 50 games" enterkeyhint="search">
-      <button type="button" id="clear" class="plain" aria-label="Clear search"><svg class="ic"><use href="#x"/></svg></button>
+      <input aria-label="Search NBA game logs" role="combobox" aria-autocomplete="list" aria-controls="suggestions" aria-expanded="false" spellcheck="false" id="input" placeholder="Search NBA players, teams and game logs…" enterkeyhint="search">
+      <button type="button" id="clear" hidden class="plain" aria-label="Clear search"><svg class="ic"><use href="#x"/></svg></button>
       <button class="submit" aria-label="Search" type="submit"><svg class="ic"><use href="#arrow"/></svg></button>
       <div id="suggestions" class="popup" role="listbox" hidden></div>
     </form>
@@ -58,6 +58,7 @@
 
 <main class="shell">
   <p id="status" aria-live="polite">Loading NBA stats…</p>
+  <section id="homepage" aria-label="Recent searches" hidden></section>
   <div id="results" hidden>
     <section class="profile" aria-label="Game summary">
       <svg class="pattern" viewBox="0 0 1360 178" preserveAspectRatio="xMidYMid slice" aria-hidden="true">

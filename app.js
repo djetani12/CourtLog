@@ -77,7 +77,7 @@ function saveHistory(items) {
   try {localStorage.setItem('courtlog-searches',JSON.stringify(items));} catch {}
 }
 const playerById = id => Archive.players.find(p=>p.id===id);
-const initialQuery = {id:1629029,n:50,type:'regular'};
+const homeTitle = document.title;
 const hasWithout=q=>q.conditions?.some(c=>c.kind==='without');
 const typesFor=q=>q.subject!=null?Stats.teamTypes:Stats.types;
 const subjectName=q=>q.subject!=null?Archive.teams[q.subject][1]:playerById(q.id).name;
@@ -190,21 +190,41 @@ input.onkeydown = ev=>{
 input.onfocus = () => { if ($('suggestions').hidden) closeMenus(); };
 $('query').onsubmit = e=>{e.preventDefault();search(true);};
 $('clear').onclick = ()=>{ input.value=''; input.focus(); input.oninput(); };
-$('home').onclick = ()=>run(initialQuery);
-menu('history','recent',()=>{
-  const panel = $('recent');
-  panel.innerHTML = '<div class="rec-head">Recent searches'+(historyItems.length?'<button id="erase">Clear all</button>':'')+'</div>';
+function showHome() {
+  ++request;
+  pending=false;
+  current=null;
+  closeMenus();
+  document.title=homeTitle;
+  input.value='';
+  $('clear').hidden=true;
+  $('status').hidden=true;
+  $('results').hidden=true;
+  $('rows').replaceChildren();
+  $('homepage').hidden=false;
+  renderHistory($('homepage'));
+  window.scrollTo(0,0);
+}
+$('home').onclick = ()=>{ if (!input.disabled) showHome(); };
+menu('history','recent',()=>renderHistory($('recent')));
+function renderHistory(panel) {
+  panel.innerHTML = '<div class="rec-head">Recent searches'+(historyItems.length?'<button class="erase">Clear all</button>':'')+'</div>';
   if (!historyItems.length) panel.innerHTML += '<p>Your searches will appear here.</p>';
   for (const q of historyItems) {
     if ((q.subject==null?!playerById(q.id):!Archive.teams[q.subject] || q.conditions.some(c=>!playerById(c.id))) ||
       (q.opponent && !playerById(q.opponent)) || (q.absent && !playerById(q.absent))) continue;
     const el=document.createElement('button');
-    el.innerHTML=icon('clock')+'<span>'+esc(queryFor(q))+'</span>';
+    el.innerHTML=icon('clock')+'<span>'+esc(queryFor(q))+'</span>'+icon('arrow');
     el.onclick=()=>run(q);
     panel.append(el);
   }
-  if ($('erase')) $('erase').onclick=()=>{saveHistory([]);closeMenus();};
-});
+  const erase=panel.querySelector('.erase');
+  if (erase) erase.onclick=()=>{
+    saveHistory([]);
+    closeMenus();
+    renderHistory($('homepage'));
+  };
+}
 function option(target,label,active,callback) {
   const el=document.createElement('button');
   el.textContent=label;
@@ -445,12 +465,13 @@ async function run(query,remember=true) {
     if (through!==Archive.through) return run(query,remember);
     if (!current || (current.subject!=null)!==(subject!=null)) initTable(subject!=null);
     current=query;
-    order={col:3,dir:1};
+    order={col:3,dir:-1};
     const {selected}=evidence;
-    rows=selected.map(raw=>({raw,stats:Stats.stats(raw.slice(5))}));
+    rows=selected.map(raw=>({raw,stats:Stats.stats(raw.slice(5))})).reverse();
     summary=rows.length?Stats.summarize(selected):null;
     if (subject!=null && summary) Object.assign(summary,Stats.record(selected));
     $('status').hidden=true;
+    $('homepage').hidden=true;
     $('results').hidden=false;
     renderProfile(evidence);
     $('viewport').scrollLeft=0;
@@ -534,9 +555,9 @@ async function update() {
   $('updateStatus').textContent='Checking for new games…';
   try {
     const {changed,saved}=await Archive.update();
-    if(changed && current) {
+    if(changed) {
       reportCoverage();
-      if (!pending) await run(current,false);
+      if (current && !pending) await run(current,false);
     }
     $('updateStatus').textContent=changed ? (saved ? 'New games saved on this device.' : 'New games loaded for this session.')+
       ' Inactive lists may be incomplete.' : 'No newer games are available.';
@@ -553,7 +574,7 @@ async function start() {
   $('refreshData').disabled=true;
   await Archive.init();
   reportCoverage();
-  await run(initialQuery,false);
+  showHome();
   input.disabled=false;
   $('refreshData').disabled=false;
   if (navigator.onLine && Date.now()-Archive.checked>6*60*60*1000) update();

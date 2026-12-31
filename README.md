@@ -6,6 +6,8 @@ CourtLog searches NBA player logs, team records and team box scores on your devi
 
 Double-click **CourtLog.html** in a current desktop browser such as Chrome, Edge, Firefox, or Safari. The one-file download includes the search engine, game logs, and team and player artwork. You can use it offline.
 
+The homepage shows recent searches, newest first. Select one to restore its filters and count, or use **Clear all** to erase history. Click the CourtLog logo to return home.
+
 If you cloned the repository or downloaded a source ZIP, the generated file is intentionally absent. Build it below. Don't double-click **index.html**: browsers can block its requests for local JSON files.
 
 ## Search
@@ -44,7 +46,7 @@ For team **without** queries, choose:
 
 ### Player searches
 
-**Regular season** is the default except for opponent searches, which start on **Regular + playoffs**. Specify a season type in the query or change the dropdown. All conditions apply before taking the last N games (50 by default). Select a preset, enter a positive whole number, or choose **Career** for all qualifying appearances. Results run oldest first across seasons and trades. Click a heading to sort or **Export CSV** to save that order with averages and totals. Player, team, and game links open NBA.com online.
+**Regular season** is the default except for opponent searches, which start on **Regular + playoffs**. Specify a season type in the query or change the dropdown. All conditions apply before taking the last N games (50 by default). Select a preset, enter a positive whole number, or choose **Career** for all qualifying appearances. New and reopened player and team logs start newest first across seasons and trades. Click a heading to sort or **Export CSV** to save that order with averages and totals. Player, team, and game links open NBA.com online.
 
 ### Combining player filters
 

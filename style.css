@@ -133,7 +133,15 @@ footer button:hover{color:var(--purple)}
 .popup p{color:var(--muted)}
 #recent{width:min(90vw,380px);overflow-wrap:anywhere}
 .rec-head{display:flex;justify-content:space-between;align-items:center;padding:8px 12px 10px;gap:18px;font-weight:650;font-size:14px}
-#erase{color:var(--purple);font-size:13px}
+.erase{color:var(--purple);font-size:13px}
+#homepage{max-width:740px;margin:clamp(22px,5vw,56px) auto}
+#homepage .rec-head{font-size:18px;letter-spacing:-.4px;padding-bottom:16px}
+#homepage p{color:var(--muted);font-size:14px;margin:6px 12px}
+#homepage>button{width:100%;gap:14px;padding:16px 12px;text-align:left;line-height:1.5;font-size:15px;overflow-wrap:anywhere;border-top:1px solid var(--line)}
+#homepage>button:hover,#homepage>button:focus-visible{background:#f5f2ff;color:var(--purple);border-radius:10px}
+#homepage .ic{width:18px;height:18px;color:var(--muted)}
+:is(#recent,#homepage) .ic:last-child{margin-left:auto;opacity:.65}
+body:has(#homepage:not([hidden])) .nav-actions :is(.menu-host,.divider){display:none}
 #suggestions{left:0;width:100%}
 #suggestions button{padding:6px 10px}
 #suggestions .ic{margin-left:auto;color:var(--muted)}
