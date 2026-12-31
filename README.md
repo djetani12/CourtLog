@@ -6,7 +6,7 @@ CourtLog searches NBA player game logs on your device. There are no accounts, su
 
 Double-click **CourtLog.html** in a current desktop browser such as Chrome, Edge, Firefox, or Safari. The one-file download includes the search engine, game logs, and team and player artwork. You can use it offline.
 
-If you cloned the repository or downloaded a source ZIP, the generated file is intentionally absent. Build it below or download **CourtLog.html** from a release. Don't double-click **index.html**: browsers can block its requests for local JSON files.
+If you cloned the repository or downloaded a source ZIP, the generated file is intentionally absent. Build it below. Don't double-click **index.html**: browsers can block its requests for local JSON files.
 
 ## Search
 
@@ -15,10 +15,22 @@ If you cloned the repository or downloaded a source ZIP, the generated file is i
 - `Nikola Jokic last 137 games`
 - `Michael Jordan playoff stats last 30 games`
 - `LeBron James career`
+- `Luka Dončić last 10 away games against the Golden State Warriors`
+- `Luka Donic last 25 games at home vs Steph Curry`
+- `Stephen Curry last 25 games without Draymond Green`
+- `Luka Doncic career vs GSW without Stephen Curry`
 
 Press **/** to focus the search box. Use the arrow keys and Enter to pick a player. Accents are optional. The search understands player names, game counts, career, and regular-season or playoff filters. It includes a few common aliases, such as Luka Donic and Steph Curry. It does not interpret arbitrary basketball questions.
 
-**Regular season** is the default. Switch to **Playoffs** or **Regular + playoffs** in the dropdown. Select a preset, enter a custom positive whole number, or choose **Career**. If a player has fewer recorded appearances than requested, CourtLog returns every available game in that selection. The log runs from oldest to newest across seasons. Click a heading to sort, scroll horizontally to reveal more columns, and use **Export CSV** to save the displayed order with the average and total rows. Player, team, and game links open NBA.com online.
+**Regular season** is the default except for opponent searches, which start on **Regular + playoffs**. Specify a season type in the query or change the dropdown. All conditions apply before taking the last N games (50 by default). Select a preset, enter a positive whole number, or choose **Career** for all qualifying appearances. Results run oldest first across seasons and trades. Click a heading to sort or **Export CSV** to save that order with averages and totals. Player, team, and game links open NBA.com online.
+
+### Combining filters
+
+- Start with the player whose numbers you want. Add **home**, **away** or **on the road**. In a query, **vs**, **versus** and **against** match either venue. The table still shows **vs** for home and **@** for away.
+- Use a team name, nickname, code or location. **LA** prompts for a choice; **LAL** and **LAC** do not. Current nicknames and codes match the recorded team, not all prior franchise names. Historical teams can be specified by full name.
+- **vs Stephen Curry** requires both players to have played on opposite sides in the same game, not necessarily at the same time. To require a specific team too, use **vs Warriors vs Stephen Curry**. Use full names or select a suggestion for ambiguous names like **Curry**.
+- **without** alone means a teammate did not play. With **vs**, it means someone on the opposing team did not play. Only positive game-day evidence counts. An unknown status is not a match.
+- Click a filter to remove it, or **Clear filters** to remove all extra conditions. Removing the last opponent also removes its dependent absence condition. These controls keep your selected season type and count. Search history recalls the whole selection.
 
 ## Data and updates
 
@@ -29,6 +41,12 @@ CourtLog uses the CC0 [NBA Dataset by Eoin A. Moore](https://www.kaggle.com/data
 On opening, the app checks for new games if online and the last successful check was at least six hours ago. Use **? → Check for updates** at any time. It requests only the newest part of the public CSV, with no player name or search query. It appends newer dates and keeps the original archive intact. An update requires the provider to be reachable, allow browser downloads, and preserve its file format. This is a periodic box-score feed and can lag recent games. The incremental update does not revisit older dates for stat corrections.
 
 Search history and updates are kept in the browser when local storage and IndexedDB are available. A different browser or moving the file may give you a new history and update cache. Clearing browser data removes saved updates. The bundled archive remains available. The header uses the player's most recently recorded team and snapshot roster details, while each game uses the team for that date. The headshot is reused across seasons.
+
+### Game-day absence evidence
+
+CourtLog adapts [SportsDataverse / hoopR NBA Stats](https://github.com/sportsdataverse/hoopR-nba-stats-data) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The importer combines [NBA inactive lists](https://github.com/sportsdataverse/sportsdataverse-data/releases/tag/nba_stats_game_rosters) (BoxScoreSummaryV2 InactivePlayers) with [player box scores](https://github.com/sportsdataverse/sportsdataverse-data/releases/tag/nba_stats_player_boxscores) carrying explicit non-appearance comments, including DNP, DND and NWT. It checks game, team and player IDs against the archive, excludes conflicting sides and recorded appearances, and compresses the remaining game/team pairs by player. No membership is inferred between dates. A separate small roster lets you search for listed players before a first recorded appearance.
+
+This snapshot has evidence from November 1, 1996 through December 29, 2026. Coverage is partial, especially before 2005–06 and for some playoff games. A zero-result absence search does not prove a player never sat out. New browser updates can add explicit non-appearance rows, but the feed can omit inactive players. Older browser caches have no such evidence until a new bundle covers those dates. Closing gaps requires additional verified game-day reports, not just a season roster.
 
 Name spellings use the [nba_api player list](https://github.com/swar/nba_api/blob/master/src/nba_api/stats/library/data.py). Team logos and player photos come from the NBA CDN. All current teams and 538 player images are bundled. Other photos may load from the NBA CDN by player ID when online. Logos, trademarks and photographs belong to their respective owners. CourtLog is an independent personal tool. Inter is included under the SIL Open Font License in media/OFL.txt.
 
@@ -48,19 +66,23 @@ For development, start a loopback server from the same folder, then open [the lo
 python3 -m http.server 3000 --bind 127.0.0.1
 ```
 
-To rebuild the archive from newer full downloads, provide the two source CSVs and optionally the nba_api player list file. The optional file is parsed as literal data. Repackage after rebuilding. The tests for specific dates and counts refer to the included snapshot.
+For a deliberate full refresh only, save a recoverable baseline first. Provide the two source CSVs and optionally the nba_api player list file (read as literal data). Then regenerate the absence index and package the result. For an evidence-only rebuild skip the first command.
 
 ```sh
 python3 tools/build_data.py PlayerStatistics.csv Players.csv data.py
+python3 tools/build_absences.py ../courtlog-season-cache --download
 python3 tools/package.py CourtLog.html
 ```
 
-For regression checks, run the unit tests with Node.js 20 or newer. The browser tests also require Playwright and Chromium. Set CHROME_BIN if using a system Chromium. The first browser check uses the local server, and the second loads only the packaged bytes with network access disabled.
+The evidence importer uses curl for sequential season CSV downloads, not per-game requests. Store the cache outside the repository. Existing CSVs are reused; rerun to resume, or omit `--download` to build entirely offline. To refresh a season, move its two cached files aside first (e.g. `game_rosters_2027.csv` and `player_boxscores_2027.csv` for 2026–27). Commit only the compact `data/absences.json` and `data/reserves.json` with the updated archive. Inspect coverage, counts and sample rows before replacing a known good build.
+
+For regression checks, use Node.js 20 or newer. The browser tests also require Playwright and Chromium. Set CHROME_BIN if using a system Chromium. The hosted check blocks live updates to test the bundled snapshot. The next two load packaged bytes and a real local file, respectively, with networking disabled.
 
 ```sh
-node --test tests/stats.test.js tests/update.test.js
+node --test tests/stats.test.js tests/update.test.js tests/filters.test.js
 node tests/browser.cjs
 COURTLOG_HTML=CourtLog.html node tests/browser.cjs
+COURTLOG_FILE=CourtLog.html node tests/browser.cjs
 ```
 
 For a temporary test setup on macOS/Linux, run these commands in the test terminal before the browser checks:

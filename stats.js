@@ -22,17 +22,38 @@ const Stats = (() => {
     const keys = [...new Set([name,alias,...(aliases[id] || [])].filter(Boolean).map(normalize))];
     return {id,name,team,jersey,position,first,last,count,keys};
   }
-  function parse(text, defaultCount=50, defaultType='regular') {
-    const q = text.trim().replace(/(\d),(?=\d{3})/g,'$1');
-    const amount = q.match(/\b(?:past|last|recent)\s*(\d+)\b/i) ||
-      q.match(/\b(\d+)\s*(?:games?|gms?|$)/i);
-    const n = amount ? Number(amount[1]) : /\b(career|all games|full career)\b/i.test(q) ? null : defaultCount;
-    const type = /\b(both|combined|regular.*playoffs?|playoffs?.*regular)\b/i.test(q) ? 'both'
-      : /\b(playoffs?|postseason)\b/i.test(q) ? 'playoffs' : /\bregular\b/i.test(q) ? 'regular' : defaultType;
-    const name = q.replace(/['’]s\b/gi,'').replace(/\b(?:stats?|statistics|games?|gms?|logs?|gamelogs?|for|his|last|past|in|the|over|show|me|regular|seasons?|playoffs?|postseason|both|and|combined|all|full|career|most|recent|nba|\d+)\b/gi,' ').trim();
-    const valid = !/(?:[.\-]\d+\s*(?:games?|$))|\b(?:last|past)\s*-\d/i.test(q)
-      && (n === null || (Number.isSafeInteger(n) && n > 0));
-    return {name, n, type, valid};
+  function parse(text) {
+    const q = text.trim().replace(/(\d),(?=\d{3}\b)/g,'$1');
+    const invalid = error => ({valid:false,error});
+    const counts = q.match(/(?<![\p{L}\d])[-+]?(?:\d*\.)?\d+(?![\p{L}\d])/gu) || [];
+    const career = /\b(career|all games)\b/i.test(q);
+    const n = counts.length ? Number(counts[0]) : career ? null : 50;
+    if (counts.length>1 || (career && counts.length)) return invalid('Choose one game count or Career.');
+    if (counts.length && (!/^\d+$/.test(counts[0]) || !Number.isSafeInteger(n) || n<1))
+      return invalid('Enter a whole number of games greater than zero.');
+    const home = /\bhome\b/i.test(q), road = /\b(road|away)\b/i.test(q);
+    if (home && road) return invalid('Choose home or road, not both.');
+    const regular = /\bregular\b/i.test(q), playoffs = /\b(playoffs?|postseason)\b/i.test(q);
+    const clean = q.replace(/['’]s\b/gi,'')
+      .replace(/\b(?:at\s+)?home\b|\b(?:on\s+(?:the\s+)?)?(?:road|away)\b/gi,' ')
+      .replace(/\bthe\s+(?=(?:last|past|most recent|regular|playoffs?)\b)/gi,' ')
+      .replace(/\b(?:regular(?:[- ]season)?|playoffs?)\s*(?:and|\+|&|\/)\s*(?:regular|playoffs?)\b/gi,' ')
+      .replace(/(?<![\p{L}\d])(?:stats?|statistics|games?\s*logs?|games?|gms?|for|his|last|past|in|over|show|me|regular|seasons?|playoffs?|postseason|both|combined|all|full|career|most|recent|nba|\d+)(?![\p{L}\d])/giu,' ');
+    const parts = clean.split(/\b(vs|versus|against|without)\b\.?\s*(?:the\s+)?/i);
+    const name = parts.shift().trim(), opponents = [];
+    let without = null;
+    while (parts.length) {
+      const keyword = parts.shift().toLowerCase(), term = parts.shift().trim();
+      if (keyword==='without') {
+        if (without!==null) return invalid('Choose one absent player.');
+        without=term;
+      } else opponents.push(term);
+    }
+    let type=opponents.length?'both':'regular';
+    if (regular) type='regular';
+    if (playoffs) type='playoffs';
+    if ((regular && playoffs) || /\b(both|combined)\b/i.test(q)) type='both';
+    return {valid:true,name,n,type,venue:home?'home':road?'road':null,opponents,without};
   }
   function find(players, name) {
     const term = normalize(name);
@@ -49,9 +70,86 @@ const Stats = (() => {
     }
     return matches.sort((a,b) => b.score-a.score || (b.p.last-a.p.last)/1000 + b.p.count-a.p.count);
   }
-  function select(games, type, n) {
-    const all = games.filter(r => type === 'both' || Math.floor(r[1]/1e7) === (type === 'playoffs' ? 4 : 2));
-    return n == null ? all : all.slice(-n);
+  function teamMatches(teams, term) {
+    const key=normalize(term);
+    if (!key) return [];
+    const choices=[];
+    teams.forEach(([code,name],team)=>{
+      const nickname = code==='POR' ? 'Trail Blazers' : name.split(' ').at(-1);
+      const location = name.slice(0,-nickname.length-1);
+      const names = [name];
+      if (teams.findIndex(t=>t[0]===code)===team) names.push(code);
+      if (team<30) {
+        names.push(location,nickname);
+        if (location==='Los Angeles') names.push('LA','LA '+nickname);
+        if (code==='POR') names.push('Blazers');
+        if (code==='PHI') names.push('Sixers','Philadelphia Sixers');
+        if (code==='GSW') names.push('GS');
+      }
+      const keys=names.map(normalize);
+      const score=keys.includes(key)?10:keys.some(k=>k.startsWith(key))?5:0;
+      if (score) choices.push({team,name,score});
+    });
+    return choices.sort((a,b)=>b.score-a.score);
+  }
+  // Resolve one slot at a time. A keyboard pick binds only that slot, so the
+  // other names and all qualifiers survive even when two names are ambiguous.
+  function resolve(parsed, players, teams, picks={}) {
+    if (!parsed.valid) return {error:parsed.error};
+    const {name,n,type,venue,opponents,without}=parsed;
+    const query={n,type,venue,team:null,opponent:null,absent:null,side:null};
+    const slots=[['Player',name], ...opponents.map(term=>['Opponent',term])];
+    if (without!==null) slots.push(['Absent player',without]);
+    let suggestion;
+    for (const [index,[label,term]] of slots.entries()) {
+      const matchup=label==='Opponent';
+      if (!normalize(term)) return {error:matchup?'Enter an opposing team or player.':'Enter the '+label.toLowerCase()+' name.'};
+      const clubs=matchup?teamMatches(teams,term):[];
+      const choices=clubs.some(c=>c.score===10) ? clubs.filter(c=>c.score===10)
+        : [...clubs,...find(players,term)].sort((a,b)=>b.score-a.score);
+      if (!choices.length) return {error:'No '+label.toLowerCase()+' found for “'+term+'”. Try a full name.'};
+      suggestion={index,label,choices:choices.slice(0,6)};
+      const choice=picks[index] || choices[0];
+      if (!picks[index] && choices.length>1 && (choice.score<10 || choices[1].score===10)) return suggestion;
+      if (index===0) query.id=choice.p.id;
+      else if (!matchup) {
+        query.absent=choice.p.id;
+        query.side=opponents.length?'opponent':'teammate';
+      } else if (choice.team!=null) {
+        if (query.team!=null) return {error:'Choose only one opposing team.'};
+        query.team=choice.team;
+      } else {
+        if (query.opponent) return {error:'Choose only one opposing player.'};
+        query.opponent=choice.p.id;
+      }
+    }
+    if (query.id===query.opponent || query.id===query.absent)
+      return {error:'Choose someone other than the player whose log you want.'};
+    if (query.absent && query.absent===query.opponent)
+      return {error:'The same opponent cannot both play and be absent.'};
+    return {...suggestion,query};
+  }
+  function select(games, query, related={}) {
+    // The original, unfiltered API is also used by archive regression checks.
+    if (typeof query==='string') return select(games,{type:query,n:related});
+    const {type,n,venue,team,opponent,absent,side}=query;
+    const opposing=new Map((related.opposing||[]).map(row=>[row[1],row]));
+    const played=new Set((related.played||[]).map(row=>row[1]));
+    const missed=new Map(related.missed || []);
+    const all=games.filter(([date,id,tm,opp,home])=>{
+      const prefix=Math.floor(id/1e7);
+      if (prefix!==2 && prefix!==4) return false;
+      if (type!=='both' && prefix!==(type==='playoffs'?4:2)) return false;
+      if (venue && home!==(venue==='home'?1:0)) return false;
+      if (team!=null && team!==opp) return false;
+      if (opponent) {
+        const row=opposing.get(id);
+        if (!row || row[0]!==date || row[2]!==opp || row[3]!==tm || tm===opp) return false;
+      }
+      if (absent && (played.has(id) || missed.get(id)!==(side==='opponent'?opp:tm))) return false;
+      return true;
+    });
+    return n==null ? all : all.slice(-n);
   }
   // Row layout: YYYYMMDD, NBA game ID, team, opponent, home flag, seconds, counting stats.
   function stats([sec,pts,reb,ast,stl,blk,fgm,fga,tpm,tpa,ftm,fta,oreb,dreb,tov,pf,pm]) {
@@ -79,6 +177,6 @@ const Stats = (() => {
     return sign + (decimal ? (Math.round((Math.abs(n)+1e-10)*10)/10 * Math.sign(n)).toFixed(1) : Math.round(n));
   }
   const date = d => Math.floor(d/100)%100+'/'+d%100+'/'+Math.floor(d/10000);
-  return {columns, types, normalize, player, parse, find, select, stats, summarize, format, date};
+  return {columns, types, normalize, player, parse, find, resolve, select, stats, summarize, format, date};
 })();
 if (typeof module !== 'undefined') module.exports = Stats;

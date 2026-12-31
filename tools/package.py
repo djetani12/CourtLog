@@ -24,7 +24,8 @@ def main(target):
     html = html.replace('media/mark.svg', 'data:image/svg+xml;base64,'+payload('media/mark.svg'))
     html = html.replace('<link rel="stylesheet" href="style.css">','<style>\n'+css+'\n</style>')
     archive = {'meta':json.loads(text('data/index.json')), 'pictures':json.loads(text('media/photos.json')),
-               'logs':{}, 'assets':{}}
+               'absences':json.loads(text('data/absences.json')),
+               'reserves':json.loads(text('data/reserves.json')), 'logs':{}, 'assets':{}}
     for group in range(archive['meta']['parts']):
         archive['logs'].update(json.loads(text(f'data/{group}.json')))
     for name in sorted((root/'media').glob('*/*')):

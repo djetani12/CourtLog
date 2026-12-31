@@ -35,3 +35,39 @@ test('incomplete downloads and error pages preserve the old snapshot',async()=>{
     assert.equal(lib.through,20261228);
   }
 });
+
+test('refresh retains explicit absences on verified game sides, not empty or unmatched rows',async()=>{
+  function report(id,status,game=22600470) {
+    const row=newest.split(',');
+    row[2]=id; row[3]=game;
+    row.fill('0',15,35);
+    row[37]=status;
+    return row.join(',');
+  }
+  const records=['DNP - Coach','DND - Injury','NWT_TEAM_SUSPENSION','Inactive - Injury',''].map((status,i)=>report(9000000+i,status));
+  const lib=await open([columns,newest,...records,report(9000005,'DNP',22600471),previous,''].join('\n'));
+  await lib.update();
+  await lib.update();
+  for (let i=0;i<6;i++) {
+    const id=9000000+i;
+    const {missed}=await lib.absences(id);
+    assert.equal(missed.length,i<4?1:0);
+    if (i<4) {
+      assert.deepEqual([...missed[0]],[22600470,10]);
+      assert.equal(lib.players.find(p=>p.id===id).count,0);
+    }
+    assert.equal((await lib.games(id)).length,0);
+  }
+});
+
+test('a refreshed appearance takes precedence over a conflicting absence report',async()=>{
+  const out=newest.split(',');
+  out.fill('0',15,35);
+  out[37]='DNP';
+  const lib=await open([columns,newest,out.join(','),previous,''].join('\n'));
+  await lib.update();
+  const played=await lib.games(1629029);
+  const {missed}=await lib.absences(1629029);
+  assert.equal(played.length,1);
+  assert.equal(Stats.select([[20261229,22600470,10,8,1]],{absent:1629029,side:'teammate',type:'regular'},{played,missed}).length,0);
+});

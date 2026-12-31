@@ -113,9 +113,11 @@ def parse_rows(rows):
         if date < 19791001:
             missing.update([23,24])
     for r in rows:
-        if not r[2] or r[37].strip().upper().startswith(('DNP','DND','NWT')):
+        if not r[2]:
             continue
         minutes = float(r[15] or 0)
+        if not minutes and r[37].strip().upper().startswith(('DNP','DND','NWT','INACTIVE')):
+            continue
         # An explicit zero with no comment can be a sub-minute appearance in rounded seasons.
         if not minutes and date >= 20241001 and not any(float(k or 0) for k in r[16:35]):
             continue
