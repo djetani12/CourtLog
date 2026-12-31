@@ -23,3 +23,7 @@ Personal NBA game logs. Keep searches local and uncapped, the table readable, an
 3. Serve with `python3 -m http.server 3000 --bind 127.0.0.1`. In another terminal run `node tests/browser.cjs` then `COURTLOG_HTML=CourtLog.html node tests/browser.cjs` (Playwright setup in README).
 4. Run `COURTLOG_FILE=CourtLog.html node tests/browser.cjs` to open the actual file offline. Check a different player, custom count, playoff availability, sticky columns on narrow screens and CSV summaries. Report any impact on selection, math, storage or offline use. Preserve unrelated changes and never force-push.
 5. For game changes, also run file mode on a copy alone in a temporary directory. Verify original-tab state, new-tab reload, Summary, tied leaders, team/period boxes, overtime, missing data, sticky names and search from a game. Check shard coverage and portable file size after data changes.
+
+## Documentation navigation
+
+With no prior context, start each development session with the [project handoff](docs/PROJECT_HANDOFF.md). Consult [architecture](docs/ARCHITECTURE.md) for execution and packaging, [data](docs/DATA_GUIDE.md) for sources and rebuilds, [search](docs/SEARCH_ENGINE.md) for eligibility and math, and [development](docs/DEVELOPMENT_GUIDE.md) for restore and verification. Keep docs synchronized with significant changes and update the [changelog](docs/CHANGELOG.md) for major completed features. Preserve statistical correctness, offline operation and the filesystem privacy limits above.
