@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { runInNewContext } = require('node:vm');
+const Periods = require('../periods');
 const Stats = require('../stats.js');
 const meta = require('../data/index.json');
 
@@ -11,15 +12,19 @@ const newest = 'Luka,Doncic,1629029,22600470,2026-12-29 22:30:00,Los Angeles,Lak
 const previous = 'Luka,Doncic,1629029,22600435,2026-12-23 22:00:00,Los Angeles,Lakers,Denver,Nuggets,Regular Season,"","",,0,1,24.316666666666666,24,8,0,2,15,7,0.467,8,4,0.5,7,6,0.857,2,0,2,2,6,-12,1610612747,1610612743,,G,2026-12-23 22:00:00';
 async function open(csv) {
   const archive = JSON.stringify({meta:{...meta,through:20261228},logs:{},pictures:[]});
-  const lib = runInNewContext(readFileSync(require.resolve('../archive.js'),'utf8')+'; Archive',{
-    Stats, Response, AbortSignal,
+  const lib = runInNewContext(['updates','archive'].map(n=>readFileSync(require.resolve('../'+n+'.js'),'utf8')).join('\n')+'; Archive',{
+    Stats, Periods, Response, AbortSignal, structuredClone,
+    Date:class extends Date {static now(){return Date.parse('2026-12-31T17:00Z');}},
     document:{getElementById:()=>({textContent:archive})},
-    fetch:async()=>new Response(csv,{status:206})
+    fetch:async url=>{
+      if (!url.endsWith('/PlayerStatistics.csv')) throw Error('Other providers unavailable');
+      return new Response(csv,{status:206});
+    }
   });
   await lib.init();
   return lib;
 }
-test('only complete new dates are applied, once',async()=>{
+test('complete player slices remain usable if other feeds fail, once',async()=>{
   const lib=await open([columns,newest,previous,''].join('\n'));
   assert.equal((await lib.update()).changed,true);
   assert.equal((await lib.update()).changed,false);

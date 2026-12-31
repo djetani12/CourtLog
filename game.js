@@ -48,7 +48,7 @@ const GamePage = (() => {
 
   function comparison(g) {
     const [away,home]=g.sides;
-    if (g.partial) return card('<h2>Team Stats</h2>'+note('No verified team boxes. Open either team tab for recorded appearances.'));
+    if (g.partial || !away.total || !home.total) return card('<h2>Team Stats</h2>'+note('No verified team boxes. Open either team tab for recorded appearances.'));
     const row=(label,get,lower=false,display=get)=>{
       const [a,b]=g.sides.map(get);
       const winner=a==null || b==null || a===b ? -1 : Number(lower ? a>b : a<b);
@@ -135,10 +135,13 @@ const GamePage = (() => {
   }
 
   function render(root,g) {
+    const selected=selector=>[...root.querySelectorAll(selector+' button')].findIndex(b=>b.getAttribute('aria-pressed')==='true');
+    const tab=selected('.game-tabs'), period=selected('.periods');
+    const scroll=[...root.querySelectorAll('.game-scroll')].map(el=>el.scrollLeft);
     const date=new Date(g.date/10000|0,(g.date/100|0)%100-1,g.date%100).toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'});
     const count=g.lines?.[0].length ?? (g.sides[0].minutes ? 4+(g.sides[0].minutes/60-240)/25 : 4);
     const periods=Array.from({length:count},(_,i)=>periodName(i+1));
-    const status=g.partial?'Final unavailable':'Final'+(count>4?' / '+periodName(count):'');
+    const status=g.partial?(g.sides.some(s=>s.ids.length)?'Final unavailable':'Awaiting final'):'Final'+(count>4?' / '+periodName(count):'');
     const type={2:'Regular season',4:'Playoffs',5:'Play-in'}[Math.floor(g.id/1e7)];
     document.title=g.sides.map(code).join(' at ')+' · '+date+' · CourtLog';
     const buttons=(labels,selected)=>labels.map((label,i)=>'<button type="button" aria-pressed="'+(i===selected)+'">'+esc(label)+'</button>').join('');
@@ -167,7 +170,10 @@ const GamePage = (() => {
       picker.firstElementChild.click();
     }
     [...tabs.children].forEach((button,i)=>button.onclick=()=>select(i));
-    select(0);
+    select(Math.max(tab,0));
+    if (period>0) root.querySelectorAll('.periods button')[period]?.click();
+    root.querySelectorAll('.game-scroll').forEach((el,i)=>el.scrollLeft=scroll[i]||0);
+    root.querySelector('.game-score').classList.toggle('compact',scrollY>135);
   }
   return {render,resolve,periodName,leaders,periodTotal};
 })();

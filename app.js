@@ -340,7 +340,7 @@ function renderProfile(evidence) {
   } else if (!p.count && !rows.length) notes.push('No recorded appearances for this player.');
   else if (!rows.length) notes.push(current.absent || hasWithout(current)?'No confirmed matches.':'No matching games. Try another season or remove a filter.');
   else if (n && rows.length<n) notes.push(rows.length+' of '+n+' requested games found.');
-  if (evidence.skipped) notes.push(evidence.skipped+' games skipped: missing box coverage.');
+  if (evidence.skipped) notes.push(evidence.skipped+(evidence.skipped===1?' game':' games')+' skipped: missing box coverage.');
   if (current.period) notes.push('Partial period coverage from 1996–97. Halves exclude overtime.');
   if (summary?.partial) notes.push('Incomplete stats: totals and averages use known values only; rates require all inputs.');
   if (current.absent || (subject==null && hasWithout(current))) {
@@ -364,6 +364,21 @@ const teamHeaders=[['#','Row'],['','Logo'],['TEAM','Team name'],headers[3],['REC
 function colgroup(widths) {
   return '<colgroup>'+widths.map(w=>'<col style="width:'+w+'px">').join('')+'</colgroup>';
 }
+function sortRows(isTeam) {
+    const {col}=order, field=(isTeam?teamHeaders:headers)[col][0];
+    const value = ({raw,stats})=>{
+      if (field==='DATE') return raw[0];
+      if (field==='TM'||field==='OPP') return Archive.teams[raw[field==='TM'?2:3]][0];
+      if (field==='REC'||field==='W%') return Number(raw[21]>0);
+      if (field==='RESULT') return raw[21];
+      return stats[col-(isTeam?10:7)];
+    };
+    rows.sort((a,b)=>{
+      const x=value(a),y=value(b);
+      if (x==null || y==null) return (x==null)-(y==null);
+      return order.dir*(typeof x==='number'?x-y:x.localeCompare(y)) || a.raw[0]-b.raw[0];
+    });
+}
 function initTable(isTeam) {
   $('results').classList.toggle('team-view',isTeam);
   const columns=isTeam?teamHeaders:headers;
@@ -381,18 +396,7 @@ function initTable(isTeam) {
     const col=+btn.dataset.idx;
     const field=columns[col][0];
     order={col,dir:order.col===col?-order.dir:(field==='TM'||field==='OPP'?1:-1)};
-    const value = ({raw,stats})=>{
-      if (field==='DATE') return raw[0];
-      if (field==='TM'||field==='OPP') return Archive.teams[raw[field==='TM'?2:3]][0];
-      if (field==='REC'||field==='W%') return Number(raw[21]>0);
-      if (field==='RESULT') return raw[21];
-      return stats[col-(isTeam?10:7)];
-    };
-    rows.sort((a,b)=>{
-      const x=value(a),y=value(b);
-      if (x==null || y==null) return (x==null)-(y==null);
-      return order.dir*(typeof x==='number'?x-y:x.localeCompare(y)) || a.raw[0]-b.raw[0];
-    });
+    sortRows(isTeam);
     renderTable();
     if ($('tableArea').getBoundingClientRect().top < $('sticky').getBoundingClientRect().top) {
       $('tableArea').scrollIntoView({block:'start'});
@@ -483,15 +487,15 @@ async function run(query,remember=true) {
   const {n,subject}=query;
   const token=++request;
   pending=true;
-  closeMenus();
+  if (remember) closeMenus();
   try {
-    const through=Archive.through;
+    const revision=Archive.revision;
     const evidence=await (subject!=null?Archive.teamSelection(query):Archive.playerSelection(query,()=>token===request));
     if (token!==request) return;
-    if (through!==Archive.through) return run(query,remember);
+    if (revision!==Archive.revision) return run(query,remember);
     if (!current || (current.subject!=null)!==(subject!=null)) initTable(subject!=null);
     current=query;
-    order={col:3,dir:-1};
+    if (remember || !order) order={col:3,dir:-1};
     const {selected}=evidence;
     rows=selected.map(raw=>({raw,stats:Stats.stats(raw.slice(5))})).reverse();
     summary=rows.length?(query.period?Stats.periodSummary(selected):Stats.summarize(selected)):null;
@@ -500,7 +504,8 @@ async function run(query,remember=true) {
     $('homepage').hidden=true;
     $('results').hidden=false;
     renderProfile(evidence);
-    $('viewport').scrollLeft=0;
+    if (remember) $('viewport').scrollLeft=0;
+    else sortRows(subject!=null);
     if (summary) renderTable();
     else {
       $('rows').replaceChildren();
@@ -572,36 +577,67 @@ $('help').onclick=$('dataInfo').onclick=()=>{closeMenus();$('about').showModal()
 $('close').onclick=()=>$('about').close();
 $('about').onclick=e=>{if(e.target===$('about') && !e.target.matches(':hover')) $('about').close();};
 function reportCoverage() {
-  $('asOf').textContent='NBA data through '+formattedDate(Archive.through);
-  $('coverage').textContent='Through '+formattedDate(Archive.through);
+  const s=Archive.status(), online=navigator.onLine;
+  const time=n=>n?new Date(n).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Never';
+  $('asOf').textContent='Player logs through '+formattedDate(s.player);
+  $('coverage').textContent=online?'Online':'Offline';
+  const failed=s.failed && !s.newData;
+  const label=!online?'Offline':updating?'Updating…':failed?'Update failed':
+    s.newData?'New data available'+(s.pending.length?' · partially synchronized':''):
+    !s.checked || s.pending.length && s.pending.every(g=>g.partial)?'Waiting for source data':
+    s.errors?.length || s.pending.length?'Partially synchronized':'Fully synchronized with published games';
+  $('updateStatus').textContent=[updating?label:label+'.',s.saved?'Saved in this browser.':'Memory only — updates will not survive closing this tab.',
+    ...(s.errors||[]).slice(0,3),s.errors?.length?'Saved games are still available.':''].join(' ');
+  $('freshness').innerHTML=[['Last attempt',time(s.attempt)],['Successful check',time(s.checked)],
+    ...[['Player logs',s.player],['Team results',s.team],['Verified game boxes',s.boxes],
+      ['Individual periods',s.periods],['Absence evidence · partial',s.availability]].map(([k,d])=>[k,d?formattedDate(d):'Unknown'])].map(([k,v])=>'<dt>'+k+'</dt><dd>'+esc(v)+'</dd>').join('');
+  const panel=$('pendingGames');
+  const recent=Updates.shift(Updates.eastern(Date.now()).date,-7);
+  const count=s.pending.filter(g=>g.date>=recent).length;
+  panel.querySelector('summary').textContent=count+' unresolved recent game'+(count===1?'':'s')+
+    (count<s.pending.length?' · '+(s.pending.length-count)+' older':'');
+  panel.querySelector('div').innerHTML=s.pending.map(g=>{
+    const matchup=g.sides.map(x=>Archive.teams[x.team][0]).join(' @ ');
+    const progress=g.sides.every(x=>x.complete)?'Full boxes verified. ':g.partial?'Waiting for source data. ':'Final verified. ';
+    const gaps=g.partial && !g.sides.some(x=>x.ids.length)?'': 'Pending: '+Updates.missing(g).join(', ')+'.';
+    return '<p><a target="_blank" rel="noopener" href="#game/'+String(g.id).padStart(10,'0')+'">'+esc(matchup)+
+      ' · '+formattedDate(g.date)+'</a><br>'+progress+gaps+'</p>';
+  }).join('');
+  $('refreshData').disabled=$('retryData').disabled=updating || !online;
 }
-async function update() {
-  if(updating) return;
-  updating=true;
-  $('refreshData').disabled=true;
-  $('updateStatus').textContent='Checking for new games…';
-  try {
-    const {changed,saved}=await Archive.update();
-    if(changed) {
-      reportCoverage();
-      if (current && !pending) await run(current,false);
+async function refreshed(changed) {
+  reportCoverage();
+  if (!changed || pending) return;
+  const id=GamePage.resolve(location.hash), token=request;
+  if (id) {
+    const game=await Archive.game(id);
+    if (game && request===token && GamePage.resolve(location.hash)===id) {
+      const y=scrollY;
+      GamePage.render($('game'),game);
+      $('status').hidden=true;
+      $('game').hidden=false;
+      window.scrollTo(0,y);
     }
-    $('updateStatus').textContent=changed ? (saved ? 'New games saved on this device.' : 'New games loaded for this session.')+
-      ' Inactive lists may be incomplete.' : 'No newer games are available.';
-  } catch {
-    $('updateStatus').textContent='Could not reach or verify the latest data. Saved games are still available.';
-  } finally {
-    $('refreshData').disabled=false;
-    updating=false;
-  }
+  } else if (current) await run(current,false);
 }
-$('refreshData').onclick=update;
+async function update(mode='auto') {
+  if (updating || !navigator.onLine) return;
+  if (mode==='auto' && !Archive.due()) return;
+  updating=true;
+  reportCoverage();
+  try {await Archive.update(mode,refreshed);}
+  catch { /* Archive records the provider error; keep the last good view. */ }
+  finally {updating=false;reportCoverage();}
+}
+$('refreshData').onclick=()=>update('manual');
+$('retryData').onclick=()=>update('retry');
 async function route() {
   if (!location.hash.startsWith('#game')) return showHome();
   const token=++request;
   pending=false;
   current=null;
   closeMenus();
+  $('game').replaceChildren();
   $('homepage').hidden=$('results').hidden=$('game').hidden=true;
   $('status').hidden=false;
   $('status').textContent='Loading game…';
@@ -609,8 +645,10 @@ async function route() {
   window.scrollTo(0,0);
   try {
     const id=GamePage.resolve(location.hash);
+    const revision=Archive.revision;
     const game=id && await Archive.game(id);
     if (request!==token) return;
+    if (revision!==Archive.revision) return route();
     if (!game) {
       $('status').textContent='Game not found in this archive. Check the game ID or search above.';
       return;
@@ -626,14 +664,19 @@ async function route() {
 }
 async function start() {
   input.disabled=true;
-  $('refreshData').disabled=true;
+  $('refreshData').disabled=$('retryData').disabled=true;
   await Archive.init();
   reportCoverage();
   window.addEventListener('hashchange',route);
   route();
   input.disabled=false;
-  $('refreshData').disabled=false;
-  if (!location.hash.startsWith('#game') && navigator.onLine && Date.now()-Archive.checked>6*60*60*1000) update();
+  Archive.watch(refreshed);
+  window.addEventListener('online',()=>{reportCoverage();update();});
+  window.addEventListener('offline',reportCoverage);
+  window.addEventListener('focus',()=>update());
+  document.addEventListener('visibilitychange',()=>{if (!document.hidden) update();});
+  setInterval(()=>update(),60000);
+  update();
 }
 start().catch(err=>{
   console.error(err);

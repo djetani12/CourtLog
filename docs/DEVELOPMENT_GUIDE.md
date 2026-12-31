@@ -66,6 +66,20 @@ cp CourtLog.html "$isolated/"
 COURTLOG_FILE="$isolated/CourtLog.html" node tests/browser.cjs
 ```
 
+## Update verification
+
+Run from the project root after packaging, with Playwright configured as above:
+
+```sh
+node tests/browser-updates.cjs
+# Separate opt-in network integration; not part of deterministic CI:
+node tests/live-updates.cjs
+```
+
+The first uses fictional fixtures, blocks external traffic and opens standalone tabs in disposable Chrome contexts. Check Web Locks, persisted peer updates, delayed period arrival, retained sort/scroll/history, rollback and denied IndexedDB. The second seeds an old-format player row, uses real public sources for game 0022600476 and compares the final, line scores and scoring plays with ESPN event 401910225. It repeats the check and reopens offline. This live checkpoint assumes the December 29 bundle and available public files; failure is not evidence a deterministic test passed. Never point tests at a personal profile. For release checks also compare recent roster status, individual fields, missing categories and the two team records. Preserve a newer bundle when updating date-sensitive tests.
+
+[recent.py](../tools/recent.py) can regenerate just the recent signatures from an existing matching snapshot: `python3 tools/recent.py`. The game builder calls it automatically. Ordinary packaging needs no npm download. To reproduce the local worker reader after reviewing dependency changes, run `sh tools/vendor-reader.sh` (pinned MIT hyparquet 1.35.4 and fzstd 0.1.1, esbuild 0.28.2, temporary npm directory). Review licenses and diff, then rebuild and run all checks.
+
 ## Change checklist
 
 1. Read [AGENTS](../AGENTS.md), [handoff](PROJECT_HANDOFF.md) and the relevant guide. Inspect status and diff. Identify a reproducible query or game and expected rows before editing.
@@ -102,7 +116,7 @@ Compare the last two hashes. If the remote moved, fetch and review divergence; n
 | Playwright module or browser missing | Use the temporary setup above in the same shell; check NODE_PATH and Chromium or CHROME_BIN. |
 | Port occupied | Stop your own server or use another port for manual viewing. Restore 3000 for the standard browser check. |
 | Missing years or splits | Compare snapshot date, game type, recorded club and verification rules in the data guide. A gap is not a zero. |
-| Update looks stale | Check online status, provider lag, profile, site storage and the help menu check. Team and period data require new disk builds. Don't clear saved data as a first step. |
+| Update looks stale | Check online status, provider lag, profile, site storage and the help menu check. Inspect pending IDs and use Retry missing data; a feed can lag the final or withhold a field. Don't clear saved data as a first step. |
 | Git authentication fails | Check `git remote -v`, account write access and credential manager or SSH setup. Never embed tokens in URLs or docs. |
 | Agent session interrupted | Reopen the project, read the handoff, inspect status, staged and unstaged diffs and last commit. Confirm which checks completed; rerun uncertain checks before publishing. |
 

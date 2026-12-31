@@ -429,3 +429,16 @@ dialog p{font-size:14px;line-height:1.55;color:#626778;margin:12px 0}
 #playerPeriods button[aria-pressed=true]{background:var(--dark);color:white}
 #periodSummary{background:var(--dark);color:white;font-size:14px;line-height:1.5;margin:-21px 0 18px;padding:12px 20px;border-radius:0 0 18px 18px}
 .profile:has(+ #periodSummary:not([hidden])){margin-bottom:21px;border-bottom-left-radius:0;border-bottom-right-radius:0}
+
+#syncPanel{background:#f7f7fc;border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:16px}
+#syncPanel .data-head{padding:0;margin:0;border:0}
+#coverage{font-size:13px;color:#6235cf;font-weight:600}
+#syncPanel p{font-size:13px;overflow-wrap:anywhere;margin:8px 0}
+#freshness{display:grid;grid-template-columns:1fr auto;font-size:12px;gap:5px 10px;margin:12px 0}
+#freshness dt{color:#61677b}
+#freshness dd{margin:0;text-align:right;font-weight:560}
+#pendingGames{font-size:13px;margin:10px 0}
+#pendingGames summary{cursor:pointer;font-weight:600}
+#pendingGames>div{max-height:170px;overflow:auto}
+.update-actions{display:flex;gap:6px;flex-wrap:wrap}
+.update-actions .control{font-size:12px;padding:0 10px}

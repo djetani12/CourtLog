@@ -26,6 +26,8 @@ def main(target):
     archive = {'meta':json.loads(text('data/index.json')), 'pictures':json.loads(text('media/photos.json')),
                'absences':json.loads(text('data/absences.json')), 'teams':json.loads(text('data/teams.json')),
                'reserves':json.loads(text('data/reserves.json')), 'logs':{}, 'assets':{}}
+    archive['recent'] = json.loads(text('data/recent.json'))
+    assert archive['recent']['through'] == archive['meta']['through']
     for group in range(archive['meta']['parts']):
         archive['logs'].update(json.loads(text(f'data/{group}.json')))
     for name in sorted((root/'media').glob('*/*')):
@@ -39,7 +41,11 @@ def main(target):
         data = text(f'data/games/{part}.json')
         assert '<' not in data and json.loads(data)
         shards.append(f'<script type="application/json" id="games-{part}">{data}</script>')
-    for module in ('stats.js','archive.js','game.js','app.js'):
+    worker = '\n'.join(text(name) for name in ('vendor/parquet.js','periods.js','feed-worker.js'))
+    assert '</script' not in worker.lower()
+    html = html.replace('<script src="updates.js"></script>',
+                        '<script type="text/plain" id="feedWorker">'+worker+'</script>\n<script src="updates.js"></script>')
+    for module in ('stats.js','periods.js','updates.js','archive.js','game.js','app.js'):
         code = '<script>\n'+text(module)+'\n</script>'
         if module == 'archive.js':
             code = '\n'.join(shards)+'\n<script type="application/json" id="archive">'+embedded+'</script>\n'+code

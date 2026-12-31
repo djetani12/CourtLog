@@ -3,8 +3,11 @@ const Archive = (() => {
   const embedded = document.getElementById('archive');
   const bundle = embedded && JSON.parse(embedded.textContent);
   const chunks = new Map(), urls = new Map();
-  const source = 'https://www.kaggle.com/api/v1/datasets/download/eoinamoore/historical-nba-data-and-player-box-scores/PlayerStatistics.csv';
-  let meta, players, delta, database, pictures, absenceIndex, reserves;
+  let overlay={}, state={}, revision=0, saved=false, channel, busy=false;
+  const chronological=(a,b)=>a[0]-b[0] || a[1]-b[1];
+  const retained=row=>!overlay[row[1]];
+  const priorEvidence=row=>!overlay[row[0]];
+  let recent, meta, players, delta, database, pictures, absenceIndex, reserves;
   const bytes = b64 => Uint8Array.fromBase64 ? Uint8Array.fromBase64(b64) : Uint8Array.from(atob(b64), c => c.charCodeAt(0));
   function asset(path) {
     if (!bundle) return path;
@@ -37,25 +40,22 @@ const Archive = (() => {
       absenceIndex ??= bundle ? bundle.absences : json('data/absences.json');
       const index = await absenceIndex;
       const saved = await unpack(index.logs[id]);
-      return {missed:saved.concat(recent),first:index.first,through:index.through};
+      return {missed:saved.filter(priorEvidence).concat(recent),first:index.first,through:Math.max(index.through,delta.availability)};
     } catch {
       absenceIndex = null; // Retry a failed hosted download on the next search.
       return {missed:recent};
     }
   }
-  async function games(id) {
+  async function baseRows(id) {
     const key = id % meta.parts;
     if (!chunks.has(key)) chunks.set(key, bundle ? bundle.logs : json('data/'+key+'.json'));
     let group;
     try { group = await chunks.get(key); }
     catch (error) { chunks.delete(key); throw error; }
-    let rows = await unpack(group[id]);
-    if (delta.logs[id]) {
-      const merged = new Map(rows.map(row=>[row[1],row]));
-      for (const row of delta.logs[id]) merged.set(row[1], row);
-      rows = [...merged.values()].sort((a,b)=>a[0]-b[0]);
-    }
-    return rows;
+    return unpack(group[id]);
+  }
+  async function games(id) {
+    return (await baseRows(id)).filter(retained).concat(delta.logs[id]||[]).sort(chronological);
   }
   let teamIndex;
   function teamArchive() {
@@ -93,7 +93,7 @@ const Archive = (() => {
     async function log(id) {
       const rows=await Archive.games(id);
       if (!index?.played[id]) return rows;
-      const merged=new Map(index.played[id].map(r=>[r[1],r]));
+      const merged=new Map(index.played[id].filter(retained).map(r=>[r[1],r]));
       for (const r of rows) merged.set(r[1],r);
       return [...merged.values()].sort((a,b)=>a[0]-b[0]);
     }
@@ -102,7 +102,7 @@ const Archive = (() => {
     await Promise.all(tests.map(async ({id,kind})=>{
       const evidence=kind==='without'?await absences(id):null;
       if (evidence && (!coverage.missed || !evidence.through)) coverage=evidence;
-      people[id]={played:await log(id),missed:(evidence?.missed||[]).concat(index?.missed[id]||[])};
+      people[id]={played:await log(id),missed:(evidence?.missed||[]).concat(index?.missed[id]?.filter(priorEvidence)||[])};
     }));
     const candidates=Stats.selectTeam(primary,{...q,conditions,n:null},people);
     const selected=[];
@@ -114,7 +114,7 @@ const Archive = (() => {
         if (!q.period && row.length===22) return row.slice(5);
         const [date,gid,team,opp,h]=row;
         if (q.period && date<19961001) return;
-        const box=(await gameGroup(Math.floor(gid/100)))[gid];
+        const box=overlay[gid] || (await gameGroup(Math.floor(gid/100)))[gid];
         if (box?.date!==date || box.sides[h].team!==team || box.sides[1-h].team!==opp) return;
         const side=box.sides[h];
         return q.period?Stats.periodStats(side,q.id,q.period):side.full?.[side.ids.indexOf(q.id)];
@@ -129,25 +129,18 @@ const Archive = (() => {
     return {...coverage,selected:selected.reverse(),skipped};
   }
   async function game(id) {
+    return overlay[id]?structuredClone(overlay[id]):baseGame(id);
+  }
+  async function baseGame(id) {
     const raw=(await gameGroup(Math.floor(id/100)))[id];
     const game=raw && {...raw,sides:raw.sides.map(side=>({...side}))};
-    if (!game) {
-      // An incremental update only provides player rows. Never infer a final from them.
-      const rows=Object.entries(delta.logs).flatMap(([pid,log])=>log.filter(r=>r[1]===id).map(r=>[+pid,r]));
-      if (!rows.length) return null;
-      const [date,,tm,opp,home]=rows[0][1];
-      const sides=(home?[opp,tm]:[tm,opp]).map((team,h)=>{
-        const players=rows.filter(([,r])=>r[0]===date && r[2]===team && r[4]===h);
-        return {team,ids:players.map(([pid])=>pid),full:players.map(([,r])=>r.slice(5)),starts:[],out:{}};
-      });
-      return {id,date,sides,partial:true};
-    }
+    if (!game) return null;
     const index=game.partial?null:await teamArchive();
     await Promise.all(game.sides.map(async (side,h)=>{
       const matches=r=>r[1]===id && r[0]===game.date && r[2]===side.team &&
         r[3]===game.sides[1-h].team && r[4]===h;
       if (index) side.total=(await unpack(index.logs[side.team])).find(matches)?.slice(5,22);
-      side.full ??= await Promise.all(side.ids.map(async pid=>(await games(pid)).find(matches)?.slice(5)));
+      side.full ??= await Promise.all(side.ids.map(async pid=>(await baseRows(pid)).find(matches)?.slice(5)));
       if (side.full.some(r=>!r) || (index && side.total?.[1]!==side.pts)) throw Error('Game archive mismatch');
     }));
     return {...game,id};
@@ -160,11 +153,11 @@ const Archive = (() => {
     await Promise.all([...ids].map(async id=>{
       const confirmed=query.mode==='confirmed' && query.conditions.some(c=>c.id===id && c.kind==='without');
       const [log,evidence]=await Promise.all([games(id),confirmed?absences(id):null]);
-      people[id]={played:log.filter(r=>r[0]<=index.through).concat(index.played[id]||[]),
-        missed:(evidence?.missed||[]).concat(index.missed[id]||[]), unavailable:confirmed&&!evidence.through};
+      people[id]={played:log.concat(index.played[id]?.filter(retained)||[]),
+        missed:(evidence?.missed||[]).concat(index.missed[id]?.filter(priorEvidence)||[]), unavailable:confirmed&&!evidence.through};
     }));
-    const log=await unpack(index.logs[query.subject]);
-    return {selected:Stats.selectTeam(log,query,people),through:index.through,first:log[0]?.[0],
+    const log=(await unpack(index.logs[query.subject])).filter(retained).concat(delta.teams[query.subject]||[]).sort(chronological);
+    return {selected:Stats.selectTeam(log,query,people),through:log.at(-1)?.[0],first:log[0]?.[0],
       unavailable:Object.values(people).some(p=>p.unavailable)};
   }
   function dbRequest(request) {
@@ -175,131 +168,156 @@ const Archive = (() => {
   }
   async function init() {
     meta = bundle ? bundle.meta : await json('data/index.json');
+    recent=bundle?bundle.recent:await json('data/recent.json').catch(()=>null);
+    if (recent?.through!==meta.through) recent=null;
     reserves = bundle ? bundle.reserves || [] : await json('data/reserves.json').catch(()=>[]);
     pictures = new Set(bundle ? bundle.pictures : await json('media/photos.json'));
-    delta = {through:meta.through, logs:{}, names:{}, checked:0};
     try {
-      const request = indexedDB.open('courtlog',1);
-      request.onupgradeneeded = () => request.result.createObjectStore('updates');
-      database = await dbRequest(request);
-      const cached = await dbRequest(database.transaction('updates').objectStore('updates').get(meta.through));
-      if (cached) delta = cached;
-    } catch { /* Private browsing can deny storage. The archive still works. */ }
-    roster();
-  }
-  function roster() {
-    const byId = new Map([...reserves,...meta.players].map(row => [row[0], Stats.player(row)]));
-    for (const row of Object.values(delta.reserves || {})) {
-      if (!byId.has(row[0])) byId.set(row[0],Stats.player(row));
-    }
-    for (const [id, rows] of Object.entries(delta.logs)) {
-      const last = rows.at(-1);
-      const p = byId.get(+id) || Stats.player([+id,delta.names[id],last[2],'','',rows[0][0],last[0],0,'']);
-      p.last = last[0]; p.team = last[2]; p.count += rows.length;
-      byId.set(+id,p);
-    }
-    players = [...byId.values()];
+      // Keep v1 and its numeric snapshot keys readable by older portable files.
+      // Version the new records, not the connection (no blocked upgrade tabs).
+      const request=indexedDB.open('courtlog',1);
+      request.onupgradeneeded=()=>request.result.createObjectStore('updates');
+      database=await dbRequest(request);
+      database.onversionchange=()=>{database.close();saved=false;};
+      await reload(true);
+      saved=true;
+    } catch { saved=false; }
+    rebuild();
   }
 
-  // Only the newest, complete dates are needed. The public file is ordered newest first.
-  // Handle quoted fields (including embedded commas in comments), never evaluate source text.
-  function fields(line) {
-    if (!line.includes('"')) return line.split(',');
-    const values = [];
-    let quoted = false, field = '';
-    for (let i=0; i<line.length; i++) {
-      const c = line[i];
-      if (c==='"') {
-        if (quoted && line[i+1]==='"') { field+='"'; i++; }
-        else quoted = !quoted;
-      } else if (!quoted && c===',') { values.push(field); field=''; }
-      else field+=c;
+  const stateKey='sync:2';
+  async function reload(initial=false) {
+    const store=database.transaction('updates').objectStore('updates');
+    const [current,all]=await Promise.all([dbRequest(store.get(stateKey)),dbRequest(store.getAll())]);
+    const latest={};
+    for (const cache of all) if (cache.logs) {
+      for (const g of Object.values(Updates.legacy(cache,meta.through))) {
+        if (g.date===meta.through && (await gameGroup(Math.floor(g.id/100)))[g.id]) continue;
+        latest[g.id]=g;
+      }
     }
-    values.push(field);
-    return values;
+    for (const g of all) if (g.id && g.sides) {
+      if (g.date<=meta.through && g.snapshot!==meta.through) {
+        const raw=(await gameGroup(Math.floor(g.id/100)))[g.id];
+        if (raw && !raw.partial) {
+          if (raw.sides.every(s=>s.periods) || !g.sides.every(s=>s.periods)) continue;
+          const bundled=await baseGame(g.id);
+          latest[g.id]=Updates.merge(g,bundled);
+          continue;
+        }
+      }
+      latest[g.id]=g;
+    }
+    state=current?.snapshot===meta.through?current:{};
+    const changed=initial || JSON.stringify(overlay)!==JSON.stringify(latest);
+    overlay=latest;
+    if (changed && !initial) rebuild();
+    return changed;
   }
-  function parseNew(text, since) {
-    const lines = text.split(/\r?\n/);
-    const header = fields(lines.shift());
-    if (header[2]!=='personId' || header[3]!=='gameId' || header[15]!=='numMinutes' ||
-        header[34]!=='plusMinusPoints' || header[35]!=='playerteamId' || header[37]!=='comment')
-      throw Error('The data provider did not return the expected file.');
-    lines.pop(); // The last line may be cut short by the byte range.
-    const logs = {}, names = {}, absences = {};
-    let through = since;
-    for (const line of lines) {
-      if (!line) continue;
-      const row = fields(line);
-      if (row.length!==header.length) throw Error('Incomplete box score.');
-      const id = +row[2], game = +row[3], date = Number(row[4]?.slice(0,10).replaceAll('-',''));
-      if (!(date > 20000000 && date < 30000000)) throw Error('Unexpected date in update.');
-      if (date <= since) return {logs,names,absences,through};
-      if (![2,4].includes(Math.floor(game/1e7))) continue;
-      const stats = [16,31,17,19,18,21,20,24,23,27,26,30,29,33,32,34].map(i=>row[i]==='' ? null : Number(row[i]));
-      const out = /^(DNP|DND|NWT|Inactive)(?:\b|_)/i.test(row[37]?.trim());
-      if (!out && !+row[15] && !stats.some(Boolean)) continue;
-      const tm = +row[35]-1610612737, opp = +row[36]-1610612737;
-      if (!Number.isSafeInteger(id) || id<=0 || !Number.isInteger(game) || !meta.teams[tm] || !meta.teams[opp] ||
-          tm>=30 || opp>=30 || tm===opp || !['0','1'].includes(row[14]) ||
-          !Number.isFinite(+row[15]) || stats.some(v=>v!=null && !Number.isFinite(v)))
-        throw Error('The update is missing a team or player stat.');
-      if (out && !+row[15]) {
-        if (!stats.some(Boolean)) (absences[id] ??= []).push([game,tm,date,opp,(row[0]+' '+row[1]).trim()]);
-        continue;
+
+  // Derived indexes are disposable. Rebuilding them also removes old rows
+  // when a correction removes a participant or changes a game date.
+  function rebuild() {
+    const byId=new Map([...reserves,...meta.players].map(row=>[row[0],Stats.player(row)]));
+    delta={through:meta.through,teams:{},logs:{},absences:{},team:recent?.team??meta.through,
+      boxes:recent?.boxes??meta.through,periods:recent?.periods??meta.through,availability:recent?.availability??meta.through};
+    for (const g of Object.values(overlay).sort((a,b)=>a.date-b.date||a.id-b.id)) {
+      const {date,id,sides}=g;
+      if (sides.every(s=>s.complete)) delta.boxes=Math.max(delta.boxes,date);
+      if (sides.every(s=>s.periods)) delta.periods=Math.max(delta.periods,date);
+      for (const [h,s] of sides.entries()) {
+        const opp=sides[1-h], prefix=[date,id,s.team,opp.team,h];
+        if (s.total && opp.total && !g.partial) {
+          (delta.teams[s.team]??=[]).push([...prefix,...s.total,opp.pts,s.complete,opp.complete]);
+          delta.team=Math.max(delta.team,date);
+        }
+        function person(pid) {
+          if (!byId.has(pid)) byId.set(pid,Stats.player([pid,g.names?.[pid]||'Player '+pid,s.team,'','',date,date,0,'']));
+          return byId.get(pid);
+        }
+        for (const [i,pid] of s.ids.entries()) {
+          (delta.logs[pid]??=[]).push([...prefix,...s.full[i]]);
+          delta.through=Math.max(delta.through,date);
+          const p=person(pid);
+          if (date>=p.last) {
+            if (p.team!==s.team) p.jersey='';
+            p.team=s.team;p.last=date;
+          }
+          if (date>meta.through || !p.count) p.count++;
+        }
+        for (const key of Object.keys(s.out)) {
+          if (!s.ids.length && !s.total || sides.some(x=>x.ids.includes(+key))) continue;
+          (delta.absences[key]??=[]).push([id,s.team]);
+          person(+key);
+          delta.availability=Math.max(delta.availability,date);
+        }
       }
-      (logs[id] ??= []).push([date,game,tm,opp,+row[14],Math.round(+row[15]*60),...stats]);
-      names[id] = (row[0]+' '+row[1]).trim();
-      through = Math.max(through,date);
     }
-    return null;
+    players=[...byId.values()];
+    revision++;
   }
-  async function update() {
-    let add;
-    for (let length=262144; !add && length<=67108864; length*=4) {
-      const response = await fetch(source, {
-        headers:{ Range:'bytes=0-'+(length-1) }, cache:'no-store', credentials:'omit',
-        signal: AbortSignal.timeout(30000)
-      });
-      if (response.status!==206 && !(response.ok && Number(response.headers.get('Content-Length'))<=length)) {
-        await response.body?.cancel();
-        throw Error('The provider did not return a partial download.');
+  function status() {
+    const today=Updates.eastern(Date.now()).date;
+    const pending=Object.values(overlay).filter(g=>g.date<=today && Updates.missing(g).length)
+      .sort((a,b)=>Number(a.partial)-Number(b.partial)||b.date-a.date||b.id-a.id);
+    return {...state,saved,pending,player:delta.through,team:delta.team,boxes:delta.boxes,
+      periods:delta.periods,availability:delta.availability};
+  }
+  async function persist(changes) {
+    if (!saved) return;
+    try {
+      const tx=database.transaction('updates','readwrite'), store=tx.objectStore('updates');
+      for (const g of Object.values(changes)) store.put(g,'game:2:'+g.id);
+      store.put(state,stateKey);
+      await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=reject;});
+      channel?.postMessage('updated');
+    } catch {saved=false;}
+  }
+  function watch(notify) {
+    if (!saved || typeof BroadcastChannel==='undefined') return;
+    channel=new BroadcastChannel('courtlog-sync-2');
+    channel.onmessage=async()=>{
+      if (!saved || busy) return;
+      try {notify(await reload());} catch {saved=false;notify(false);}
+    };
+  }
+  function due(now=Date.now()) {
+    return !state.attempt || now<state.attempt || now-state.attempt>=Updates.interval(state,now);
+  }
+  async function update(mode='manual',notify=()=>{}) {
+    if (busy) return;
+    busy=true;
+    async function check() {
+      if (saved) {
+        try { if (await reload()) notify(true); } catch {saved=false;}
       }
-      add = parseNew(await response.text(),delta.through);
-    }
-    if (!add) throw Error('Could not verify the full update.');
-    const logs = {...delta.logs};
-    for (const [id,rows] of Object.entries(add.logs)) logs[id] = (logs[id] || []).concat(rows.reverse());
-    const absences = {...delta.absences};
-    const newReserves = {...delta.reserves};
-    const rosterIds = new Set(players.map(p=>p.id));
-    const sides = new Set();
-    for (const rows of Object.values(add.logs)) {
-      for (const [date,game,tm,opp] of rows) sides.add([game,tm,date,opp].join(':'));
-    }
-    for (const [id,rows] of Object.entries(add.absences)) {
-      const confirmed=[];
-      for (const [game,team,date,opp,name] of rows) {
-        if (!sides.has([game,team,date,opp].join(':'))) continue;
-        confirmed.push([game,team]);
-        if (name && !logs[id] && !rosterIds.has(+id))
-          newReserves[id] ??= [+id,name,team,'','',date,date,0,''];
-      }
-      if (confirmed.length) absences[id] = (absences[id] || []).concat(confirmed);
-    }
-    const changed = add.through>delta.through;
-    delta = {through:add.through, names:{...delta.names,...add.names}, logs, absences, reserves:newReserves, checked:Date.now()};
-    if (changed) roster();
-    let saved = false;
-    if (database) {
+      const now=Date.now();
+      if (mode==='auto' && !due(now)) return;
+      state={...state,attempt:now,snapshot:meta.through};
+      notify(false);
+      const publish=async changes=>{
+        for (const g of Object.values(changes)) g.snapshot=meta.through;
+        overlay={...overlay,...changes};
+        rebuild();
+        await persist(changes);
+        notify(true);
+      };
       try {
-        const tx = database.transaction('updates','readwrite');
-        tx.objectStore('updates').put(delta, meta.through);
-        await new Promise((resolve,reject)=>{tx.oncomplete=resolve; tx.onabort=reject;});
-        saved = true;
-      } catch { /* The new data is still available in memory. */ }
+        const result=await Updates.refresh({games:{...overlay},state,through:meta.through,baseGame,hashes:recent?.hashes,publish,mode,now});
+        state={...result.state,newData:result.changed};
+        if (!result.checked && !result.changed && !result.playerSlice) throw Error(state.errors.join('; ')||'No verified schedule');
+        return {changed:result.changed,saved};
+      } catch (e) {
+        state={...state,errors:[e.message],failed:true,failures:state.failures||1,newData:false};
+        throw e;
+      } finally {await persist({});}
     }
-    return {changed,saved};
+    try {
+      const locks=globalThis.navigator?.locks;
+      return await (locks && saved?locks.request('courtlog-sync-2',check):check());
+    } finally {busy=false;}
   }
-  return {init, playerSelection, games, game, absences, teamSelection, update, photo, logo, get teams(){return meta.teams;},
-    get players(){return players;}, get through(){return delta.through;}, get checked(){return delta.checked;}};
+  return {init,playerSelection,games,game,absences,teamSelection,update,due,watch,status,photo,logo,
+    get teams(){return meta.teams;},get players(){return players;},get through(){return delta.through;},
+    get revision(){return revision;},get checked(){return state.checked||0;}};
 })();

@@ -138,17 +138,27 @@
 </main>
 <dialog id="about">
   <div class="dialog-head"><h2>Using CourtLog</h2><button class="plain" aria-label="Close" id="close"><svg class="ic"><use href="#x"/></svg></button></div>
+  <section id="syncPanel" aria-labelledby="updatesTitle">
+    <div class="data-head"><h3 id="updatesTitle">Data Updates</h3><span id="coverage"></span></div>
+    <p id="updateStatus" role="status"></p>
+    <dl id="freshness"></dl>
+    <details id="pendingGames"><summary></summary><div></div></details>
+    <div class="update-actions">
+      <button id="refreshData" class="control"><svg class="ic"><use href="#refresh"/></svg>Check for updates</button>
+      <button id="retryData" class="control">Retry missing data</button>
+    </div>
+  </section>
   <p>Start with a player or team. Team records include all available regular, playoff and play-in games by default. Put “with” or “without” before “vs” for your team and after it for the opponent.</p>
   <div id="examples"></div>
   <p>“vs” matches either venue and requires an opposing player to have played. Player conditions use the whole game, even in a quarter or half. Only documented absences count; missing reports can leave gaps.</p>
-  <p>Filters apply before the game count. Click a column to sort or scroll sideways for more stats. Open a date or team result for a game in a new tab. Player quarters and halves include play-ins by default. Halves exclude overtime. Online updates extend player logs only. Team results require a new verified bundle.</p>
+  <p>Filters apply before the game count. Click a column to sort or scroll sideways for more stats. Open a date or team result for a game in a new tab. Player quarters and halves include play-ins by default. Halves exclude overtime.</p>
   <p>Percentages use combined attempts. A dash means a stat was unavailable or there were no attempts. Older seasons can have missing games or stats.</p>
-  <div class="data-head"><h3>NBA game data</h3><span id="coverage"></span></div>
+  <div class="data-head"><h3>NBA game data</h3></div>
   <p>Logs: <a href="https://www.kaggle.com/datasets/eoinamoore/historical-nba-data-and-player-box-scores" target="_blank" rel="noopener">Eoin Moore’s NBA dataset</a>. Game pages and absence index adapted from <a href="https://github.com/sportsdataverse/hoopR-nba-stats-data" target="_blank" rel="noopener">SportsDataverse / hoopR NBA Stats</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>). Searches work offline. Online updates may omit inactive players.</p>
-  <button id="refreshData" class="control"><svg class="ic"><use href="#refresh"/></svg>Check for updates</button>
-  <p id="updateStatus" role="status"></p>
 </dialog>
 <script src="stats.js"></script>
+<script src="periods.js"></script>
+<script src="updates.js"></script>
 <script src="archive.js"></script>
 <script src="game.js"></script>
 <script src="app.js"></script>

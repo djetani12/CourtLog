@@ -34,6 +34,7 @@ const disk=process.env.COURTLOG_FILE;
       await page.bringToFront();
     } else {
       // Freeze the snapshot and exercise the failure path without hitting the provider.
+      await page.context().route('https://raw.githubusercontent.com/**',route=>route.abort());
       await page.context().route('https://www.kaggle.com/**',route=>route.abort());
       await page.context().route('https://cdn.nba.com/**',route=>route.abort());
     }

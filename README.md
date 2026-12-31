@@ -2,7 +2,7 @@
 
 CourtLog searches NBA player logs, team records and team box scores on your device. There are no accounts, subscriptions, API keys, search quotas, or fixed game-count limits.
 
-Built for unlimited personal NBA research, CourtLog puts a readable game log first. **NBA only.** Player filters, team records, recent searches, internal game pages and player quarter/half logs are implemented. No installation is needed if you already have the standalone file.
+Built for unlimited personal NBA research, CourtLog puts a readable game log first. **NBA only.** Player filters, team records, recent searches, internal game pages, player quarter/half logs and automatic game updates are implemented. No installation is needed if you already have the standalone file.
 
 ## Quick start
 
@@ -90,7 +90,7 @@ For full games, **Regular season** is the default except for opponent searches, 
 
 Try **Stephen Curry last 25 games in first quarter** or **Luka 2H with Austin Reaves vs Warriors without Stephen Curry**. Switch with Full Game, 1Q–4Q or 1H–2H. Q1, 1st quarter, first quarter and equivalent half forms work too. Periods default to all game types (regular, playoffs and play-in); an explicit season choice survives switches. History restores the selection and CSV filenames include the split.
 
-Only verified appearances count toward the requested number, including scoreless appearances. Period coverage is partial from 1996–97; skipped games are reported. Halves sum Q1+Q2 or Q3+Q4, never OT. Both quarters need coverage, but playing in just one qualifies. Unknown components stay unknown. Totals and averages use known values for each field; percentages use combined inputs from appearances with every required value known. Minutes use summed seconds. Full games include overtime. Online player updates do not supply period boxes.
+Only verified appearances count toward the requested number, including scoreless appearances. Period coverage is partial from 1996–97; skipped games are reported. Halves sum Q1+Q2 or Q3+Q4, never OT. Both quarters need coverage, but playing in just one qualifies. Unknown components stay unknown. Totals and averages use known values for each field; percentages use combined inputs from appearances with every required value known. Minutes use summed seconds. Full games include overtime. New period boxes can arrive after the full game; open **? → Data Updates** to see pending coverage.
 
 ### Combining player filters
 
@@ -110,11 +110,13 @@ Click a player or team date, or a team result. A normal new-tab link such as `Co
 
 The supplied player archive includes 1,459,397 appearances by 4,971 players through December 29, 2026. The oldest records start in 1946. Coverage varies by era. Historical records can be incomplete, including entire games and categories that weren't tracked. Early seasons may have missing values encoded as zeros by the provider. A dash marks unavailable stats where identifiable, or shooting percentages with no attempts.
 
-On startup outside a game page, the app checks when online if no successful check is saved or the last one was more than six hours ago. Use **? → Check for updates** at any time. It requests only the newest part of the public CSV, with no player name or search query. It appends newer dates and keeps the original archive intact. An update requires the provider to be reachable, allow browser downloads, and preserve its file format. This is a periodic box-score feed and can lag recent games. The incremental update does not revisit older dates for stat corrections.
+**Double-click as before.** Online, every view (including a direct game link) checks when due. Leave a tab open to check roughly every 15 minutes during scheduled NBA windows, hourly with recent gaps, otherwise every three hours. Browsers may suspend hidden tabs. Nothing runs with the file closed. On reopening, CourtLog checks intervening seasons, revisits the last seven days for late finals and corrections, and retries older unresolved games. It uses Eastern game dates, not your computer's calendar day. No helper, background service, key, account or recurring rebuild is required.
 
-Search history and updates are kept in the browser when local storage and IndexedDB are available. A different browser or moving the file may give you a new history and update cache. Clearing browser data removes saved updates. The bundled archive remains available. The header uses the player's most recently recorded team and snapshot roster details, while each game uses the team for that date. The headshot is reused across seasons.
+**? → Data Updates** shows the latest date per category, not a guarantee every game is complete. Expand unresolved games for specific gaps. **Check for updates** requests a reconciliation now; **Retry missing data** also bypasses the timer and focuses supplemental downloads on incomplete games. Verified team results and full boxes can appear before individual splits, inactive lists or other details. Team coverage starts with 71,823 bundled paired finals. A missing absence report is never proof of participation.
 
-Team coverage includes 71,823 paired finals through December 29, 2026. Player checks can add some explicit absence evidence but **do not refresh team finals, play-ins or period boxes**. Confirmed absence coverage is partial from 1996–97. Missing evidence is not proof of participation or absence.
+The app reads public Moore CSV ranges and SportsDataverse season files, without sending your queries. These are published datasets, **not a live scoreboard**. Results may arrive the next day or later. A 15-minute check interval is not a promise of coverage within two hours of the buzzer. A failed check leaves the bundle and prior results usable; try again online later. No external download is needed to search locally.
+
+Updates are stored in browser IndexedDB; recent searches stay in localStorage. Keep the same browser profile and location when replacing the HTML. In memory-only mode keep the tab open; check storage permissions and space. Clearing site data removes saved games and searches, not bundled logs. Moving the file or switching computers may start a fresh cache. Online catch-up can restore published games, not private history. See [data and recovery details](docs/DATA_GUIDE.md#automatic-reconciliation).
 
 CourtLog adapts [Eoin A. Moore’s NBA Dataset](https://www.kaggle.com/datasets/eoinamoore/historical-nba-data-and-player-box-scores) (CC0) and [SportsDataverse / hoopR](https://sportsdataverse.org) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). See the [data guide](docs/DATA_GUIDE.md) for release links, transformations, exclusions and historical validation results.
 
@@ -122,6 +124,6 @@ Name spellings use the [nba_api player list](https://github.com/swar/nba_api/blo
 
 ## Repository and testing
 
-The root holds the HTML, CSS and four browser scripts. [data](data) contains processed logs and game shards; [media](media) contains artwork and fonts. [tools](tools) builds archives and the standalone file. [tests](tests) covers statistics, filters, games, teams, updates and browser behavior.
+The root holds the HTML, CSS and browser modules. The [offline Parquet reader](vendor/parquet.js) bundles hyparquet and fzstd under their MIT licenses. [data](data) contains processed logs and game shards; [media](media) contains artwork and fonts. [tools](tools) builds archives and the standalone file. [tests](tests) covers statistics, filters, games, teams, updates and browser behavior.
 
 Run `node --test tests/*.test.js` with Node.js 20+ for regression checks. For application changes, rebuild and follow the [Playwright instructions](docs/DEVELOPMENT_GUIDE.md) for local HTTP, packaged bytes and an offline file.

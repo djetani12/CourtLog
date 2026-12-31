@@ -318,6 +318,8 @@ def build(folder, cache):
     for i,part in enumerate(shards):
         (out/f'{i}.json').write_text(compact(part))
     print(counts)
+    from recent import build as build_recent
+    build_recent()
 
 
 if __name__=='__main__':
