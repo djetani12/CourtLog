@@ -58,12 +58,42 @@ const Archive = (() => {
     return rows;
   }
   let teamIndex;
-  async function teamSelection(query) {
+  function teamArchive() {
     teamIndex ??= bundle ? bundle.teams : json('data/teams.json').catch(error=>{
       teamIndex=null;
       throw error;
     });
-    const index=await teamIndex;
+    return teamIndex;
+  }
+  async function game(id) {
+    const group=Math.floor(id/100);
+    const part=group%64;
+    const shard=bundle ? JSON.parse(document.getElementById('games-'+part).textContent)
+      : await json('data/games/'+part+'.json');
+    const game=(await unpack(shard[group]))[id];
+    if (!game) {
+      // An incremental update only provides player rows. Never infer a final from them.
+      const rows=Object.entries(delta.logs).flatMap(([pid,log])=>log.filter(r=>r[1]===id).map(r=>[+pid,r]));
+      if (!rows.length) return null;
+      const [date,,tm,opp,home]=rows[0][1];
+      const sides=(home?[opp,tm]:[tm,opp]).map((team,h)=>{
+        const players=rows.filter(([,r])=>r[0]===date && r[2]===team && r[4]===h);
+        return {team,ids:players.map(([pid])=>pid),full:players.map(([,r])=>r.slice(5)),starts:[],out:{}};
+      });
+      return {id,date,sides,partial:true};
+    }
+    const index=game.partial?null:await teamArchive();
+    await Promise.all(game.sides.map(async (side,h)=>{
+      const matches=r=>r[1]===id && r[0]===game.date && r[2]===side.team &&
+        r[3]===game.sides[1-h].team && r[4]===h;
+      if (index) side.total=(await unpack(index.logs[side.team])).find(matches)?.slice(5,22);
+      side.full ??= await Promise.all(side.ids.map(async pid=>(await games(pid)).find(matches)?.slice(5)));
+      if (side.full.some(r=>!r) || (index && side.total?.[1]!==side.pts)) throw Error('Game archive mismatch');
+    }));
+    return {...game,id};
+  }
+  async function teamSelection(query) {
+    const index=await teamArchive();
     const people={};
     const ids=new Set(query.conditions.map(c=>c.id));
     if (query.opponent) ids.add(query.opponent);
@@ -210,6 +240,6 @@ const Archive = (() => {
     }
     return {changed,saved};
   }
-  return {init, games, absences, teamSelection, update, photo, logo, get teams(){return meta.teams;},
+  return {init, games, game, absences, teamSelection, update, photo, logo, get teams(){return meta.teams;},
     get players(){return players;}, get through(){return delta.through;}, get checked(){return delta.checked;}};
 })();

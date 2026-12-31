@@ -46,7 +46,7 @@ For team **without** queries, choose:
 
 ### Player searches
 
-**Regular season** is the default except for opponent searches, which start on **Regular + playoffs**. Specify a season type in the query or change the dropdown. All conditions apply before taking the last N games (50 by default). Select a preset, enter a positive whole number, or choose **Career** for all qualifying appearances. New and reopened player and team logs start newest first across seasons and trades. Click a heading to sort or **Export CSV** to save that order with averages and totals. Player, team, and game links open NBA.com online.
+**Regular season** is the default except for opponent searches, which start on **Regular + playoffs**. Specify a season type in the query or change the dropdown. All conditions apply before taking the last N games (50 by default). Select a preset, enter a positive whole number, or choose **Career** for all qualifying appearances. New and reopened player and team logs start newest first across seasons and trades. Click a heading to sort or **Export CSV** to save that order with averages and totals. Player and team name links still open NBA.com. Dates and team results open CourtLog games in a new tab.
 
 ### Combining player filters
 
@@ -55,6 +55,37 @@ For team **without** queries, choose:
 - **vs Stephen Curry** requires both players to have played on opposite sides in the same game, not necessarily at the same time. To require a specific team too, use **vs Warriors vs Stephen Curry**. Use full names or select a suggestion for ambiguous names like **Curry**.
 - **without** alone means a teammate did not play. With **vs**, it means someone on the opposing team did not play. Only positive game-day evidence counts. An unknown status is not a match.
 - Click a filter to remove it, or **Clear filters** to remove all extra conditions. Removing the last opponent also removes its dependent absence condition. These controls keep your selected season type and count. Search history recalls the whole selection.
+
+## Individual games
+
+Click a player or team date, or a team result. A normal new-tab link such as `CourtLog.html#game/0022600470` works offline, on reload and without the search tab. The hosted route is `/#game/0022600470`. The game ID includes leading zeros. Use the logo for Home, or search directly from the header. Opening a game doesn't run or save a search.
+
+**Summary** always shows away first, then home. It includes verified line scores, game leaders (expand ties), team comparisons and game information. Select either club for its full box, then a quarter or overtime. Scroll wide tables horizontally. A dash is unknown or undefined. “Did not play this period” is not a zero-stat appearance. A blank starting lineup is never filled from minutes, and jersey numbers are game-specific, not profile numbers. Team Stats includes separately reported team turnovers; the player box excludes them. For example, on December 29, 2026 Houston had 18 player turnovers and one team turnover. Reed Sheppard and Quentin Grimes both made seven threes. The matched broadcast listing says NBC.
+
+**Bundled coverage through December 29, 2026:**
+
+- 71,891 IDs: 71,823 paired team finals, including 71,817 with player rows on both sides; 37,560 pass the stricter post-1996 participant checks on both sides. The other 68 IDs have appearances but no paired final. These and incremental player-only updates show partial boxes without invented scores. Leaders require both sides verified and every participant's category known.
+- 71,335 games with period scores; 38,202 with individual periods on both teams starting in 1996–97 (34,346 with no withheld period fields), one additional single-side box. 38,422 games have both starting fives. Earlier games can have only combined boxes. Some provider zero placeholders may be indistinguishable from true zeros.
+- 23,795 regular-season games have both records verified from opening day against the provider's postgame records. No extrapolation past gaps. 32,228 games have venue or locality, including 1,829 with arena names; 30,421 have officials, 2,673 broadcast info and 32 a matched neutral-site marker. Crew chief uses the first announced assignment by league convention only when the ID is in the game officials list. 30,245 have technical/flagrant event counts. Missing fields do not imply a negative or zero.
+- The 64 game shards add 47,269,748 bytes. The portable file grew from 69,437,650 to 116,732,757 bytes. Each tab reads a larger HTML file, but the game shards stay inert until requested. Hosted pages fetch one shard, the team index and relevant player chunks; only one group of up to 100 IDs, the two team logs and participating players are inflated. Period changes use memory only. No event stream, new browser database or live box-score request is needed.
+
+### Game data and rebuild
+
+Build the game shards after the log, absence and team indexes. Use the matching **Games.csv**, **TeamStatistics.csv**, **PlayerStatistics.csv** and **PlayByPlay.parquet** from Moore's CC0 archive in a dedicated external folder. Use a separate SportsDataverse cache from the absence build for game rosters and player boxes. The game data importer (not packaging or the browser) requires the Python `duckdb` package for the first Parquet extraction. Use a virtual environment with DuckDB installed and curl available. Allow several GB for source data and build memory.
+
+```sh
+python3 tools/fetch_game_seasons.py ../courtlog-game-cache
+python3 tools/build_games.py ../courtlog-game-cache ../courtlog-season-cache
+python3 tools/package.py CourtLog.html
+```
+
+Downloads are sequential and resumable. Use fresh caches when changing snapshots: the importer reuses events.csv and the latest season's pbp.gz. Upstream releases change over time. Keep all raw/intermediate files out of Git. Only commit the generated data/games shards. Verify the reported counts before replacing the portable copy.
+
+Data: [SportsDataverse](https://sportsdataverse.org), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). CourtLog adapts and compresses [hoopR NBA Stats](https://github.com/sportsdataverse/hoopR-nba-stats-data) and [hoopR ESPN NBA](https://github.com/sportsdataverse/hoopR-nba-data) releases. See [season stints](https://github.com/sportsdataverse/sportsdataverse-data/releases/tag/nba_game_stints), [rotations](https://github.com/sportsdataverse/sportsdataverse-data/releases/tag/nba_stats_game_rotations), [plays](https://github.com/sportsdataverse/sportsdataverse-data/releases/tag/nba_stats_pbp), [officials](https://github.com/sportsdataverse/sportsdataverse-data/releases/tag/nba_stats_officials), [assignments](https://github.com/sportsdataverse/sportsdataverse-data/releases/tag/nba_stats_referee_assignments) and [schedules](https://github.com/sportsdataverse/sportsdataverse-data/releases/tag/espn_nba_schedules). These licenses cover the respective publishers' rights, not third-party marks or photos.
+
+- Join by NBA ID, actual side and participant IDs. ESPN uses different IDs: match both mapped franchise IDs, date and both final scores. Do not reuse retrospectively renamed ESPN arenas. Only use a starting five supported by game positions; where positions are overpopulated require corroborating opening stints. Inactive and DNP evidence cannot override appearances.
+- Sum recorded player stints within each period. For current-season gaps, use annotated period-opening IDs and replay explicit substitutions, shots, free throws, rebounds and other events; reject ambiguous substitutions. Check elapsed time for five players, the game's line scores, overtime ties, per-period fivefold scoring margins and per-player sums against full boxes. Official rotation differentials can resolve score margins across substitutions; only split crossing stints at known margins. Withhold inconsistent counts or plus/minus rather than spreading corrections. Allow second rounding or older whole-minute truncation. Unresolved scoring or lineups can prevent publication. The period team row uses verified scores and summed known player fields, not a claim of independent official period team stats. Full team boxes come from the existing team archive. TS% uses the same aggregate formula in every view.
+- Game event extras use game-linked numbers and foul events with final-score evidence. Unassignable or double technicals suppress the affected game's foul breakdown. Historical data quality varies. No written recap or event feed is included.
 
 ## Data and updates
 
@@ -121,6 +152,8 @@ node tests/browser.cjs
 COURTLOG_HTML=CourtLog.html node tests/browser.cjs
 COURTLOG_FILE=CourtLog.html node tests/browser.cjs
 ```
+
+Game checks include archive-wide line reconciliation, regulation, playoff, play-in, overtime, double overtime, historical missing data, TS%, turnovers, new tabs, reload, search and sticky mobile player names. The offline byte test uses a chunked Blob transfer to avoid Chrome's 100 MiB DevTools message limit. For a fully isolated file check, copy just CourtLog.html into an empty temporary folder and set COURTLOG_FILE to that absolute path. The file check disables networking before navigation.
 
 For a temporary test setup on macOS/Linux, run these commands in the test terminal before the browser checks:
 

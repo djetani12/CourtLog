@@ -33,10 +33,16 @@ def main(target):
             archive['assets'][name.relative_to(root).as_posix()] = payload(name)
     assert len(archive['meta']['players']) == len(archive['logs'])
     embedded = json.dumps(archive, separators=(',',':')).replace('<',r'\u003c')
-    for module in ('stats.js','archive.js','app.js'):
+    # Leave the period shards inert on the homepage and while searching logs.
+    shards = []
+    for part in range(64):
+        data = text(f'data/games/{part}.json')
+        assert '<' not in data and json.loads(data)
+        shards.append(f'<script type="application/json" id="games-{part}">{data}</script>')
+    for module in ('stats.js','archive.js','game.js','app.js'):
         code = '<script>\n'+text(module)+'\n</script>'
         if module == 'archive.js':
-            code = '<script type="application/json" id="archive">'+embedded+'</script>\n'+code
+            code = '\n'.join(shards)+'\n<script type="application/json" id="archive">'+embedded+'</script>\n'+code
         html = html.replace(f'<script src="{module}"></script>',code)
     target.write_text(html,encoding='utf-8')
     print(target, target.stat().st_size, 'bytes')

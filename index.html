@@ -23,6 +23,9 @@
   <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
   <symbol id="calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="16" rx="2"/><path d="M7.5 3v4m9-4v4m-13 3h17"/></symbol>
   <symbol id="sort" viewBox="0 0 24 24"><path d="M12 20V4m-6 6 6-6 6 6"/></symbol>
+  <symbol id="arena" viewBox="0 0 24 24"><ellipse cx="12" cy="7" rx="10" ry="4"/><path d="M2 7v11q10 6 20 0V7M7 11v8m10-8v8M12 11v10"/></symbol>
+  <symbol id="tv" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="15" rx="4"/><path d="m10 8 5 3.5-5 3.5z"/></symbol>
+  <symbol id="crew" viewBox="0 0 24 24"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2a7 7 0 0 1 14 0v2M16 4a4 4 0 0 1 0 7m2 3q4 1 4 7"/></symbol>
 </svg>
 <header class="top">
   <div class="shell nav">
@@ -59,6 +62,7 @@
 <main class="shell">
   <p id="status" aria-live="polite">Loading NBA stats…</p>
   <section id="homepage" aria-label="Recent searches" hidden></section>
+  <section id="game" aria-label="Game details" hidden></section>
   <div id="results" hidden>
     <section class="profile" aria-label="Game summary">
       <svg class="pattern" viewBox="0 0 1360 178" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
@@ -135,15 +139,16 @@
   <p>Start with a player or team. Team records include all available regular, playoff and play-in games by default. Put “with” or “without” before “vs” for your team and after it for the opponent.</p>
   <div id="examples"></div>
   <p>“vs” matches either venue and requires an opposing player to have played. In player searches “without” means a teammate sat out, or an opponent sat out if you include “vs”. Only documented absences count; missing reports can leave gaps.</p>
-  <p>Filters apply before the game count. Click a column to sort or scroll sideways for more stats. Player logs exclude play-ins. Online updates extend player logs only. Team results require a new verified bundle.</p>
+  <p>Filters apply before the game count. Click a column to sort or scroll sideways for more stats. Open a date or team result for a game in a new tab. Player logs exclude play-ins. Online updates extend player logs only. Team results require a new verified bundle.</p>
   <p>Percentages use combined attempts. A dash means a stat was unavailable or there were no attempts. Older seasons can have missing games or stats.</p>
   <div class="data-head"><h3>NBA game data</h3><span id="coverage"></span></div>
-  <p>Logs: <a href="https://www.kaggle.com/datasets/eoinamoore/historical-nba-data-and-player-box-scores" target="_blank" rel="noopener">Eoin Moore’s NBA dataset</a>. Absence index adapted from <a href="https://github.com/sportsdataverse/hoopR-nba-stats-data" target="_blank" rel="noopener">SportsDataverse / hoopR NBA Stats</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>). Searches work offline. Online updates may omit inactive players.</p>
+  <p>Logs: <a href="https://www.kaggle.com/datasets/eoinamoore/historical-nba-data-and-player-box-scores" target="_blank" rel="noopener">Eoin Moore’s NBA dataset</a>. Game pages and absence index adapted from <a href="https://github.com/sportsdataverse/hoopR-nba-stats-data" target="_blank" rel="noopener">SportsDataverse / hoopR NBA Stats</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>). Searches work offline. Online updates may omit inactive players.</p>
   <button id="refreshData" class="control"><svg class="ic"><use href="#refresh"/></svg>Check for updates</button>
   <p id="updateStatus" role="status"></p>
 </dialog>
 <script src="stats.js"></script>
 <script src="archive.js"></script>
+<script src="game.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

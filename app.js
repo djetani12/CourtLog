@@ -190,7 +190,13 @@ input.onkeydown = ev=>{
 input.onfocus = () => { if ($('suggestions').hidden) closeMenus(); };
 $('query').onsubmit = e=>{e.preventDefault();search(true);};
 $('clear').onclick = ()=>{ input.value=''; input.focus(); input.oninput(); };
+function leaveGame() {
+  $('game').hidden=true;
+  $('game').replaceChildren();
+  if (location.hash.startsWith('#game')) history.pushState(null,'',location.href.split('#')[0]);
+}
 function showHome() {
+  leaveGame();
   ++request;
   pending=false;
   current=null;
@@ -403,7 +409,8 @@ function sync() {
   $('tableArea').classList.toggle('more',!end);
 }
 function link(url, text) {
-  return '<a href="https://www.nba.com/'+url+'" target="_blank" rel="noopener">'+text+'</a>';
+  const href=url.startsWith('#')?url:'https://www.nba.com/'+url;
+  return '<a href="'+href+'" target="_blank" rel="noopener">'+text+'</a>';
 }
 function teamLink(index) {
   const [abbr,team] = Archive.teams[index];
@@ -421,8 +428,7 @@ function renderTable() {
     link('player/'+current.id,name);
   $('rows').innerHTML=rows.map(({raw,stats},i)=>{
     const [d,id,tm,opp,home]=raw;
-    const away=Archive.teams[home?opp:tm][0], local=Archive.teams[home?tm:opp][0];
-    const game='game/'+away.toLowerCase()+'-vs-'+local.toLowerCase()+'-'+String(id).padStart(10,'0')+'/box-score';
+    const game='#game/'+String(id).padStart(10,'0');
     const result=isTeam?gameResult(raw):null;
     return '<tr><td>'+(i+1)+'</td><td>'+imageCell+'</td><td>'+player+'</td><td>'+link(game,Stats.date(d))+'</td>'+
       (isTeam?'<td>'+result.rec+'</td>':'')+'<td>'+teamLink(tm)+'</td><td>'+(home?'vs':'@')+'</td><td>'+teamLink(opp)+'</td>'+
@@ -454,6 +460,7 @@ async function playerSelection(query) {
   return {...evidence,selected:Stats.select(games,query,{opposing,played,missed:evidence.missed})};
 }
 async function run(query,remember=true) {
+  leaveGame();
   const {n,subject}=query;
   const token=++request;
   pending=true;
@@ -569,17 +576,49 @@ async function update() {
   }
 }
 $('refreshData').onclick=update;
+async function route() {
+  if (!location.hash.startsWith('#game')) return showHome();
+  const token=++request;
+  pending=false;
+  current=null;
+  closeMenus();
+  $('homepage').hidden=$('results').hidden=$('game').hidden=true;
+  $('status').hidden=false;
+  $('status').textContent='Loading game…';
+  document.title='Game · CourtLog';
+  window.scrollTo(0,0);
+  try {
+    const id=GamePage.resolve(location.hash);
+    const game=id && await Archive.game(id);
+    if (request!==token) return;
+    if (!game) {
+      $('status').textContent='Game not found in this archive. Check the game ID or search above.';
+      return;
+    }
+    GamePage.render($('game'),game);
+    $('status').hidden=true;
+    $('game').hidden=false;
+  } catch (error) {
+    if (request!==token) return;
+    console.error(error);
+    $('status').textContent='Could not load this game. Check the archive files or try another search.';
+  }
+}
 async function start() {
   input.disabled=true;
   $('refreshData').disabled=true;
   await Archive.init();
   reportCoverage();
-  showHome();
+  window.addEventListener('hashchange',route);
+  route();
   input.disabled=false;
   $('refreshData').disabled=false;
-  if (navigator.onLine && Date.now()-Archive.checked>6*60*60*1000) update();
+  if (!location.hash.startsWith('#game') && navigator.onLine && Date.now()-Archive.checked>6*60*60*1000) update();
 }
 start().catch(err=>{
   console.error(err);
   $('status').textContent='Could not load the NBA archive. Open the standalone CourtLog.html file or start the local server.';
 });
+window.addEventListener('scroll',()=>{
+  if (!$('game').hidden) $('game').querySelector('.game-score')?.classList.toggle('compact',scrollY>135);
+},{passive:true});

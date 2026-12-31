@@ -9,23 +9,35 @@ const disk=process.env.COURTLOG_FILE;
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROME_BIN});
   try{
-    const page=await browser.newPage({viewport:{width:1366,height:880}});
+    const context=await browser.newContext({viewport:{width:1366,height:880}});
+    const page=await context.newPage();
     const errors=[];
     page.setDefaultTimeout(6500);
     page.on('pageerror',e=>{errors.push(e.message);console.error(e)});
+    let url=process.env.COURTLOG_URL||'http://127.0.0.1:3000/';
     if (disk) {
+      url=pathToFileURL(path.resolve(disk)).href;
       await page.context().setOffline(true);
     } else if (packaged) {
-      // Fulfill only the initial navigation with the exact file bytes. All external requests fail.
-      await page.route('**/*',route=>route.request().isNavigationRequest()
-        ? route.fulfill({path:path.resolve(packaged),contentType:'text/html; charset=utf-8'}) : route.abort());
+      // Chrome caps DevTools messages at 100 MiB. Transfer exact bytes in
+      // chunks to a separate offline origin page that owns the test Blob URL.
       await page.context().setOffline(true);
+      const owner=await page.context().newPage();
+      await owner.route(url,route=>route.fulfill({contentType:'text/html',body:'<!doctype html>'}));
+      await owner.goto(url);
+      const stream=fs.createReadStream(packaged,{highWaterMark:4*1024*1024});
+      for await (const chunk of stream) {
+        await owner.evaluate(data=>(window.parts??=[]).push(Uint8Array.fromBase64(data)),chunk.toString('base64'));
+      }
+      url=await owner.evaluate(()=>URL.createObjectURL(new Blob(window.parts,{type:'text/html;charset=utf-8'})));
+      await owner.evaluate(()=>delete window.parts);
+      await page.bringToFront();
     } else {
       // Freeze the snapshot and exercise the failure path without hitting the provider.
-      await page.route('https://www.kaggle.com/**',route=>route.abort());
-      await page.route('https://cdn.nba.com/**',route=>route.abort());
+      await page.context().route('https://www.kaggle.com/**',route=>route.abort());
+      await page.context().route('https://cdn.nba.com/**',route=>route.abort());
     }
-    await page.goto(disk?pathToFileURL(path.resolve(disk)).href:process.env.COURTLOG_URL||'http://127.0.0.1:3000/',{timeout:30000});
+    await page.goto(url,{timeout:30000});
     const nrows=async n=>page.waitForFunction(n=>document.querySelectorAll('#rows tr').length===n,n);
     async function search(query,n) {
       await page.fill('#input',query);
@@ -46,6 +58,62 @@ const disk=process.env.COURTLOG_FILE;
     assert.match(await page.innerText('#homepage'),/Your searches will appear here/);
     await search('Luka Doncic last 50 games',50);
     await newestFirst();
+    const href='#game/0022600470';
+    const playerDate=page.locator('#rows tr:first-child td:nth-child(4) a');
+    assert.equal(await playerDate.getAttribute('href'),href);
+    assert.equal(await playerDate.getAttribute('rel'),'noopener');
+    assert.equal(await playerDate.getAttribute('target'),'_blank');
+    const state=()=>page.evaluate(()=>[location.href,document.querySelector('#input').value,scrollY,document.querySelector('#viewport').scrollLeft,
+      document.querySelector('#results').innerText,localStorage.getItem('courtlog-searches')]);
+    await playerDate.scrollIntoViewIfNeeded();
+    const beforeGame=await state();
+    const [game]=await Promise.all([page.context().waitForEvent('page'),playerDate.click()]);
+    game.setDefaultTimeout(15000);
+    game.on('pageerror',e=>errors.push(e.message));
+    await game.waitForSelector('.game-score');
+    assert.equal(game.url(),page.url()+href);
+    assert.equal(await game.evaluate(()=>window.opener===null),true);
+    assert.equal(await game.locator('.game-tabs button').count(),3);
+    assert.deepEqual(await game.locator('.game-score strong').allTextContents(),['113','131']);
+    await game.click('.performers summary');
+    assert.match(await game.innerText('.performers'),/Quentin Grimes/);
+    await game.reload({timeout:30000});
+    await game.click('.game-tabs button:nth-child(2)');
+    assert.equal(await game.locator('.boxes table:first-of-type').first().locator('tbody tr').count(),5);
+    assert.match(await game.innerText('.boxes'),/Reed Sheppard.*95\.8/);
+    assert.match(await game.innerText('.inactive'),/Inactive/);
+    const gamePoints=()=>game.locator('.boxes table').last().locator('tbody td').first().innerText();
+    assert.equal(await gamePoints(),'113');
+    for(const [i,score] of ['27','32','24','30','113'].entries()){
+      await game.locator('.periods button').nth((i+1)%5).click();
+      assert.equal(await gamePoints(),score);
+    }
+    await game.setViewportSize({width:320,height:710});
+    await game.evaluate(()=>{document.querySelector('.boxes .game-scroll').scrollLeft=600;window.scrollTo(0,300)});
+    await game.waitForSelector('.game-score.compact');
+    assert.equal(await game.evaluate(()=>document.documentElement.scrollWidth),320);
+    const pinnedPlayer=await game.locator('.boxes tbody th').first().boundingBox();
+    assert.ok(Math.abs(pinnedPlayer.x-(await game.locator('.boxes .game-scroll').first().boundingBox()).x)<1);
+    await game.goto(page.url()+'#game/0022300650');
+    await game.getByText('Final / 2OT',{exact:true}).waitFor();
+    await game.click('.game-tabs button:nth-child(2)');
+    await game.getByRole('button',{name:'2OT',exact:true}).click();
+    assert.equal(await gamePoints(),'15');
+    await game.goto(page.url()+'#game/0024600119');
+    await game.getByText(/Period scores could not be verified/).waitFor();
+    await game.click('.game-tabs button:last-child');
+    assert.match(await game.innerText('.boxes'),/Starting lineup unavailable/);
+    await game.click('.periods button:nth-child(2)');
+    assert.match(await game.innerText('.boxes'),/unavailable for this period/);
+    assert.equal(await game.locator('.boxes tbody tr').count(),0);
+    await game.goto(page.url()+'#game/not-valid');
+    await game.getByText(/Game not found/).waitFor();
+    await game.click('#home');
+    await game.waitForSelector('#homepage');
+    assert.equal(game.url(),page.url());
+    assert.deepEqual(await state(),beforeGame);
+    await game.close();
+    console.log('New-tab game, original state, reload, ties, period boxes, mobile, 2OT and invalid route OK');
     const initialDates=await dates();
     const dateButton='#columns [data-idx="3"]';
     await page.click(dateButton);
@@ -244,6 +312,18 @@ const disk=process.env.COURTLOG_FILE;
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
     await newestFirst();
     assert.equal(await page.locator('#rows tr:first-child td:nth-child(9)').innerText(),'W 131-113');
+    for(const col of [4,9]) assert.equal(await page.getAttribute('#rows tr:first-child td:nth-child('+col+') a','href'),href);
+    const [teamGame]=await Promise.all([page.context().waitForEvent('page'),page.click('#rows tr:first-child td:nth-child(9) a')]);
+    await teamGame.waitForSelector('.game-score');
+    assert.equal(teamGame.url(),page.url()+href);
+    await teamGame.fill('#input','Stephen Curry last 11 games');
+    await teamGame.press('#input','Enter');
+    await teamGame.waitForSelector('#rows tr:nth-child(11)');
+    assert.ok(await teamGame.isHidden('#game'));
+    assert.equal(teamGame.url(),page.url());
+    await teamGame.goBack();
+    await teamGame.waitForSelector('.game-score');
+    await teamGame.close();
     assert.equal(await page.locator('#summary tr:last-child td:nth-child(7)').innerText(),'.760');
     await page.evaluate(()=>{document.querySelector('#viewport').scrollLeft=650});
     await page.waitForFunction(()=>document.querySelector('#columns').scrollLeft===650);
@@ -277,6 +357,14 @@ const disk=process.env.COURTLOG_FILE;
     await search('Lakers vs Warriors with Steph last 25',25);
     await chooseSeason('Play-in',1);
     assert.match(await page.innerText('#rows'),/5\/19\/2021/);
+    const playIn=page.locator('#rows td:nth-child(4) a');
+    await playIn.scrollIntoViewIfNeeded();
+    const selectedState=await state();
+    const [playInGame]=await Promise.all([context.waitForEvent('page'),playIn.click()]);
+    await playInGame.waitForSelector('.game-score');
+    assert.deepEqual(await playInGame.locator('.game-score strong').allTextContents(),['100','103']);
+    await playInGame.close();
+    assert.deepEqual(await state(),selectedState);
     await search('LAL without Luka vs Warriors without Steph last 25',2);
     assert.match(await page.innerText('h1'),/2 qualifying games/);
     console.log('Team records, mobile sticky team, sorting, CSV, custom count, availability, history and play-in OK');
