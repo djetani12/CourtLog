@@ -178,3 +178,83 @@ test('new players remain keyed by ID over a trade; play-in availability and team
   assert.equal(Stats.selectTeam(rows,query,{})[0][2],2);
   assert.equal(Stats.selectTeam(rows,{...query,type:'all',subject:0},{})[0][1],f.id);
 });
+
+test('OKC-style initial and surname distinguish teammates; duplicate initials remain ambiguous',()=>{
+  const f=fixture(),g=box(f),s=g.sides[0];
+  for (const name of ['Kenrich Williams','Jaylin Williams']) {
+    const id=9001000+s.ids.length;
+    g.names[id]=name;
+    s.ids.push(id);
+    s.full.push(Array(17).fill(0));
+  }
+  s.full[1][0]-=200;
+  s.full[5][0]=s.full[6][0]=100;
+  const sub={game_id:g.id,person_id:s.ids[1],seconds_remaining:200,period:1,is_substitution:true,
+    description:'SUB: K. Williams FOR Player'};
+  f.events.splice(3,0,sub,{...sub,person_id:s.ids[5],seconds_remaining:100,description:'SUB: J. Williams FOR K. Williams'});
+  assert.equal(Periods.replay(g,f.events).sides[0].periods[0][5][0],100);
+  g.names[s.ids[6]]='Kevin Williams';
+  assert.match(Periods.replay(g,f.events,[],reason=>reason),/Unresolved substitution/);
+});
+
+test('SAC-style substitution already in the opening five requires both boundary stints',()=>{
+  const f=fixture(),g=box(f),s=g.sides[0],out=9001000;
+  s.ids.push(out);
+  g.names[out]='Test Hunter';
+  g.names[s.ids[1]]='Test Achiuwa';
+  s.full.push(Array(17).fill(0));
+  s.full[5][0]=720;
+  s.full[1][0]-=720;
+  f.events.find(r=>r.period===3 && r.is_period).off_player_2=out;
+  f.events.splice(f.events.findIndex(r=>r.period===4)+1,0,{game_id:g.id,period:4,seconds_remaining:720,
+    is_substitution:true,person_id:out,description:'SUB: Achiuwa FOR Hunter'});
+  const stint={rotation_complete:true,team_id:1610612737,in_time_real:21600,out_time_real:21600,person_id:out,pt_diff:0};
+  assert.equal(Periods.replay(g,f.events,[stint]),undefined);
+  const replay=Periods.replay(g,f.events,[stint,{...stint,person_id:s.ids[1],out_time_real:28800}]);
+  assert.equal(replay.sides[0].periods[3][1][0],720);
+});
+
+test('running records use unique corrected regular finals through selected date, require complete count',()=>{
+  const g={date:20261230,id:22600476},s={team:0,gamesPlayed:2};
+  const row=(id,date,pts)=>Object.assign(Array(23),{0:date,1:id,2:0,6:pts,22:100});
+  const rows=[row(22500001,20260401,101),row(42600001,20261201,101),row(52600001,20261201,101),
+    row(22600477,20261231,101),row(22600470,20261229,101),row(g.id,g.date,99)];
+  assert.equal(U.record(g,s,rows),'1-1');
+  assert.equal(U.record(g,s,[...rows,row(22600470,20261229,98)]),'0-2');
+  assert.equal(U.record(g,{...s,gamesPlayed:3},rows),undefined);
+  assert.equal(U.record({...g,id:42600001},s,rows),undefined);
+});
+
+test('independent period upgrades preserve known values and classify gaps without guessing game status',()=>{
+  const f=fixture(),g=box(f);
+  assert.equal(U.category({...g,partial:true}),'Awaiting provider confirmation');
+  assert.equal(U.category({...g,sides:[{}]}),'Missing essential statistics');
+  const first=Periods.replay(g,f.events);
+  first.sides[0].periods[0][0][16]=null;
+  U.applyPeriods(g,first);
+  assert.deepEqual(U.missing(g),['quarter plus/minus']);
+  assert.equal(U.category(g),'Partial supplementary statistics');
+  const next=Periods.replay(g,f.events);
+  next.sides[0].periods[0][0][3]=null;
+  U.applyPeriods(g,next);
+  assert.deepEqual(U.missing(g),[]);
+  assert.equal(g.sides[0].periods[0][0][3],0);
+});
+
+test('verified rotations upgrade event margins and survive a stale retry',()=>{
+  const f=fixture(),g=box(f);
+  const stints=g.sides.flatMap((s,h)=>s.ids.map(person_id=>({person_id,team_id:1610612737+h,
+    rotation_complete:true,in_time_real:0,out_time_real:28800,pt_diff:h?1:-1})));
+  const official=Periods.replay(g,f.events,stints);
+  assert.equal(official.verifiedRotation,true);
+  const stale=Periods.replay(g,f.events);
+  const periods=stale.sides[0].periods;
+  periods[0][1][16]=1;
+  periods[1][1][16]=-1;
+  periods[0][2][16]=null;
+  U.applyPeriods(g,structuredClone(stale));
+  U.applyPeriods(g,official);
+  assert.deepEqual(U.missing(g),[]);
+  U.applyPeriods(g,stale);
+  assert.deepEqual(g.sides[0].periods,official.sides[0].periods);
+});

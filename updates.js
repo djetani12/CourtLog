@@ -176,6 +176,8 @@ const Updates=(()=>{
       for (const [h,r] of pair.entries()) {
         const s=g.sides[h];
         s.minutes=Math.round(+r[30])*60;
+        if (type(g.id)==='Regular Season' && /^\d+$/.test(r[45]) && /^\d+$/.test(r[46]))
+          s.gamesPlayed=Number(r[45])+Number(r[46]);
         s.total=[s.minutes,...[10,26,12,14,13,16,15,19,18,22,21,25,24,28,27,29].map(i=>num(r[i]))];
         s.extra=[40,39,41,42,36,37,54].map(i=>num(r[i]));
         if (!s.extra.every(n=>n==null || Number.isInteger(n)&&n>=0)) delete s.extra;
@@ -232,7 +234,7 @@ const Updates=(()=>{
       }
       if (!s.starts.length && prev.starts.every(p=>s.ids.includes(p))) s.starts=prev.starts;
       if (s.complete) delete s.ambiguous;
-      if (s.record && prev.pts!==s.pts) delete s.record;
+      if (s.record && old.sides.some((side,i)=>side.pts!==result.sides[i].pts)) delete s.record;
       if (prev.periods && !next.periods) {
         if (s.ids.length===prev.ids.length && s.ids.every((p,i)=>same(s.full[i],prev.full[prev.ids.indexOf(p)])) &&
             same(old.lines,result.lines)) s.periods=prev.periods.map(period=>s.ids.map(p=>period[prev.ids.indexOf(p)]));
@@ -242,7 +244,10 @@ const Updates=(()=>{
       return s;
     });
     if (played.size!==result.sides[0].ids.length+result.sides[1].ids.length) return old;
-    if (result.sides.some(s=>!s.periods)) for (const s of result.sides) delete s.periods;
+    if (result.sides.some(s=>!s.periods)) {
+      for (const s of result.sides) delete s.periods;
+      delete result.verifiedRotation;
+    }
     return verify(result);
   }
 
@@ -327,6 +332,50 @@ const Updates=(()=>{
     }
     for (const g of Object.values(games)) verify(g);
   }
+  // The provider's running game count guards against holes. Outcomes come
+  // from paired local finals, not the provider's possibly stale win column.
+  function record(g,s,rows) {
+    if (g.partial || type(g.id)!=='Regular Season' || !s.gamesPlayed) return;
+    const results=new Map();
+    for (const row of rows) {
+      const [date,id,team]=row, pts=row[6], opp=row[22];
+      if (team!==s.team || Math.floor(id/1e5)!==Math.floor(g.id/1e5) || date>g.date ||
+          date===g.date && id>g.id) continue;
+      if (!Number.isInteger(pts) || !Number.isInteger(opp) || pts===opp) return;
+      results.set(id,pts>opp);
+    }
+    if (!results.has(g.id) || results.size!==s.gamesPlayed) return;
+    const wins=[...results.values()].filter(Boolean).length;
+    return wins+'-'+(results.size-wins);
+  }
+  function applyPeriods(g,result) {
+    // Both replays use this same full box and ID order. Don't combine
+    // conflicting participation or lose a known cell to a weaker replay.
+    for (const [h,s] of g.sides.entries()) if (s.periods) {
+      const next=result.sides[h].periods;
+      if (!same(g.lines,result.lines)) return;
+      for (const [q,period] of s.periods.entries()) for (const [j,row] of period.entries()) {
+        const incoming=next[q][j];
+        if (!!row!==!!incoming) return;
+        if (!row) continue;
+        for (const [i,value] of row.entries()) {
+          // Verified stint margins supersede event attribution at the
+          // same clock tick. Keep the pair intact on a later stale retry.
+          if ((i===0 || i===16) && g.verifiedRotation && !result.verifiedRotation) incoming[i]=value;
+          else if (incoming[i]==null) incoming[i]=value;
+          else if (value!=null && value!==incoming[i] && !(result.verifiedRotation && (i===0 || i===16))) return;
+        }
+      }
+    }
+    delete g.periodReason;
+    if (result.verifiedRotation) g.verifiedRotation=true;
+    g.lines=result.lines;
+    result.sides.forEach((s,h)=>Object.assign(g.sides[h],s));
+  }
+  function category(g) {
+    if (g.partial) return 'Awaiting provider confirmation';
+    return g.sides.every(s=>s.total && s.complete)?'Partial supplementary statistics':'Missing essential statistics';
+  }
   function missing(g) {
     const list=[];
     if (g.partial) list.push('final');
@@ -335,7 +384,12 @@ const Updates=(()=>{
     if (!g.sides.every(s=>s.starts.length===5)) list.push('starters');
     if (!g.lines) list.push('line scores');
     if (!g.sides.every(s=>s.periods)) list.push('individual quarters');
-    else if (g.sides.some(s=>s.periods.some(q=>q.some(r=>r?.includes(null))))) list.push('some period fields');
+    else {
+      const rows=g.sides.flatMap(s=>s.periods.flat()).filter(Boolean);
+      const fields=['minutes','points','rebounds','assists','steals','blocks','FGM','FGA','3PM','3PA',
+        'FTM','FTA','offensive rebounds','defensive rebounds','turnovers','fouls','plus/minus'];
+      fields.forEach((field,i)=>{if (rows.some(r=>r[i]==null)) list.push('quarter '+field);});
+    }
     if (!g.sides.every(s=>s.inactive)) list.push('inactive reports');
     return list;
   }
@@ -503,17 +557,12 @@ const Updates=(()=>{
           if (targets[id]) (rotations[id]??=[]).push(r);
         }
         const periods=await read('plays',{games:targets,rotations});
-        if (periods) {
-          deep[year]=now;
-          for (const [id,result] of Object.entries(periods)) {
-            if (!result) continue;
-            const g=extras[id];
-            g.lines=result.lines;
-            result.sides.forEach((s,h)=>{
-              const unknown=q=>q.flat().filter(Boolean).reduce((n,r)=>n+r.filter(x=>x===null).length,0);
-              if (!g.sides[h].periods || unknown(s.periods)<=unknown(g.sides[h].periods)) Object.assign(g.sides[h],s);
-            });
-          }
+        if (periods) deep[year]=now;
+        for (const [id,g] of Object.entries(targets)) {
+          const result=periods?.[id];
+          if (result?.sides) applyPeriods(g,result);
+          else if (!g.sides[0].periods) g.periodReason=result?.reason ||
+            (periods?'No published events in this snapshot':'Event download or decoding failed');
         }
       }
       for (const g of Object.values(extras)) stage(g);
@@ -529,6 +578,6 @@ const Updates=(()=>{
       detail:details && csvData.PlayerStatistics && csvData.TeamStatistics?now:state.detail};
     return {state:next,changed:found,checked,playerSlice};
   }
-  return {refresh,matchesBundle,legacy,moore,parse,merge,missing,schedule,sports,eastern,interval,shift,identity,verify};
+  return {refresh,matchesBundle,legacy,moore,parse,merge,missing,category,record,applyPeriods,schedule,sports,eastern,interval,shift,identity,verify};
 })();
 if (typeof module!=='undefined') module.exports=Updates;

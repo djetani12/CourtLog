@@ -129,7 +129,14 @@ const Archive = (() => {
     return {...coverage,selected:selected.reverse(),skipped};
   }
   async function game(id) {
-    return overlay[id]?structuredClone(overlay[id]):baseGame(id);
+    if (!overlay[id]) return baseGame(id);
+    const g=structuredClone(overlay[id]);
+    for (const s of g.sides) if (!s.record && s.gamesPlayed) {
+      const index=await teamArchive();
+      const rows=(await unpack(index.logs[s.team])).filter(retained).concat(delta.teams[s.team]||[]);
+      s.record=Updates.record(g,s,rows);
+    }
+    return g;
   }
   async function baseGame(id) {
     const raw=(await gameGroup(Math.floor(id/100)))[id];

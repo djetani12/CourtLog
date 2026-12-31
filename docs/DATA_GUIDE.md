@@ -36,6 +36,12 @@ CourtLog uses the CC0 [NBA Dataset by Eoin A. Moore](https://www.kaggle.com/data
 
 ## Automatic reconciliation
 
+**Feature 6.1 (December 31, 2026).** Reload the rebuilt portable file at the same path and use **Retry missing data** online to revisit saved gaps immediately. No storage reset is needed. The panel separates verified finals from games without final confirmation. The season schedule has no reliable live status, so a blank result alone does not mean scheduled or in progress.
+
+- In 0022600446 (OKC at HOU), “K. Williams” at 4:11 in the first quarter did not match a surname-only alias. Replay now checks first initial and surname within the team. In 0022600451 (UTA at SAC), the fourth-quarter opening five already included Achiuwa for Hunter. Accept this boundary event only with a matching zero-duration, zero-margin outgoing stint and a positive incoming stint. Both games passed the existing clock, score and player checks in the live portable test.
+- For synchronized regular-season scoreboards, count unique paired finals through the game by team ID and NBA season code. Require the selected game and agreement with the running games-played count from Moore. Keep existing historical records; do not infer postseason records.
+- The December 30 browser mirror still lacked rotations and inactive reports at this check. A separate replay of the cached newer release resolved quarter margins in five games including HOU at GSW; NYK at UTA had conflicting stint margins. This was not a browser download. Retry keeps verified rotation values over weaker event-only results and fills compatible gaps without dropping known fields. No estimates or proxy requests.
+
 **Why it changed.** The original updater stopped at the first previously seen date in PlayerStatistics.csv, appended newer player rows and limited comments, and never updated the team or game indexes. A partially populated date could never recover. Only a non-game startup checked automatically, six hours after success. A game tab synthesized a participant view but had no independent final. That is why a player could have a game absent from both team logs and period searches.
 
 **Sources used in the browser.** No user names, history or database contents are sent. These are public, credential-free reads, not live-game guarantees. No hosted dataset, proxy or local helper is required.

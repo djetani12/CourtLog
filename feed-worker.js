@@ -36,7 +36,7 @@ async function decode({file,games,rotations}) {
       }
     }
     for (const [id,plays] of grouped) if (last.get(id)<end) {
-      result[id]=Periods.replay(games[id],plays,rotations[id]);
+      result[id]=Periods.replay(games[id],plays,rotations[id],reason=>({reason}));
       grouped.delete(id);
     }
     offset=end;

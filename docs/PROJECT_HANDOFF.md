@@ -14,6 +14,7 @@ CourtLog is a personal NBA research tool for asking repeated game-log questions 
 | 4. Internal games | Dates and team results open independent tabs. Away-first scoreboard, quarter scores, expandable tied leaders, team stats, game info, both team boxes, verified starters/bench, individual period and OT rows where covered. |
 | 5. Player splits | Full Game, 1Q–4Q, 1H–2H controls, averages, totals, advanced conditions on both sides, explicit type overrides, saved selections and split CSV |
 | 6. Automatic updates | Browser-only Moore and SportsDataverse checks; one IndexedDB game overlay for all views. See [coverage, recovery and limitations](DATA_GUIDE.md#automatic-reconciliation). |
+| 6.1. Update reliability | Verified opening substitutions, initial-aware aliases, field-level retry, regular-season scoreboard records and separate counts for incomplete finals and unconfirmed games. |
 
 ### Dated checks, not live guarantees
 

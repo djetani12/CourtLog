@@ -70,11 +70,12 @@ const Periods = (() => {
       box[i].get(p)[0]=ticks/10;
       box[i].get(p)[16]=pm;
     }
+    return true;
   }
 
-  function replay(game,events,intervals=[]) {
+  function replay(game,events,intervals=[],reject=()=>undefined) {
     const {sides,id}=game, side=new Map(), names=new Map();
-    if (!events.length || sides.some(s=>!s.complete)) return;
+    if (!events.length || sides.some(s=>!s.complete)) return reject('Missing events or full boxes');
     function alias(p,name) {
       if (!name || !side.has(p)) return;
       const key=side.get(p)+':'+plain(name);
@@ -84,23 +85,25 @@ const Periods = (() => {
     sides.forEach((s,h)=>s.ids.forEach(p=>{
       side.set(p,h);
       alias(p,game.names?.[p]?.split(' ').at(-1));
+      const parts=game.names?.[p]?.split(' ');
+      if (parts?.length>1) alias(p,parts[0][0]+'. '+parts.at(-1));
     }));
     for (const r of events) alias(Number(r.person_id),r.player_name);
     const box=[], lines=[[],[]], fouls=[[0,0],[0,0]];
     let lineup, clock, ended=true, validFouls=true, opening;
     for (const r of events) {
       const q=Number(r.period), p=Number(r.person_id), h=side.get(p), time=r.seconds_remaining;
-      if (Number(r.game_id)!==id || !Number.isFinite(time) || time<0) return;
+      if (Number(r.game_id)!==id || !Number.isFinite(time) || time<0) return reject('Invalid event identity or clock');
       if (q===box.length+1 && ended && r.is_period && r.sub_type==='start') {
         ended=false;
         clock=length(q);
         lineup=new Set(['off','def'].flatMap(role=>[1,2,3,4,5].map(i=>Number(r[role+'_player_'+i]))));
-        if (lineup.size!==10 || sides.some(s=>s.ids.filter(p=>lineup.has(p)).length!==5)) return;
+        if (lineup.size!==10 || sides.some(s=>s.ids.filter(p=>lineup.has(p)).length!==5)) return reject('Invalid opening lineup for period '+q);
         if (q===1) opening=new Set(lineup);
         box.push(new Map());
         for (const line of lines) line.push(0);
       }
-      if (q!==box.length || ended || time>clock) return;
+      if (q!==box.length || ended || time>clock) return reject('Incomplete or unordered events in period '+q);
       const period=box.at(-1);
       for (const pid of lineup) {
         if (!period.has(pid)) period.set(pid,Array(17).fill(0));
@@ -109,14 +112,24 @@ const Periods = (() => {
       clock=time;
       if (r.is_period && r.sub_type==='end') {
         if (time!==0 || Number(r.score_away)!==lines[0].reduce((a,b)=>a+b,0) ||
-            Number(r.score_home)!==lines[1].reduce((a,b)=>a+b,0)) return;
+            Number(r.score_home)!==lines[1].reduce((a,b)=>a+b,0)) return reject('End score mismatch in period '+q);
         ended=true;
         continue;
       }
       const matches=name=>[...(names.get(h+':'+plain(name))||[])];
       if (r.is_substitution) {
-        const incoming=matches(r.description.replace(/^SUB: /,'').split(' FOR ')[0]).filter(x=>!lineup.has(x));
-        if (!lineup.delete(p) || incoming.length!==1) return;
+        const candidates=matches(r.description.replace(/^SUB: /,'').split(' FOR ')[0]);
+        // The opening annotation can already reflect a substitution at 12:00.
+        // Require both official stints, including the outgoing zero-length one.
+        if (time===length(q) && !lineup.has(p) && candidates.length===1 && lineup.has(candidates[0])) {
+          const tick=10*(Math.min(q-1,4)*720+Math.max(q-5,0)*300);
+          const starts=intervals.filter(x=>x.rotation_complete && Number(x.in_time_real)===tick &&
+            Number(x.team_id)===1610612737+sides[h].team);
+          if (starts.some(x=>Number(x.person_id)===p && Number(x.out_time_real)===tick && x.pt_diff!=null && Number(x.pt_diff)===0) &&
+              starts.some(x=>Number(x.person_id)===candidates[0] && Number(x.out_time_real)>tick)) continue;
+        }
+        const incoming=candidates.filter(x=>!lineup.has(x));
+        if (!lineup.delete(p) || incoming.length!==1) return reject('Unresolved substitution in period '+q+' at '+time+'s remaining');
         lineup.add(incoming[0]);
         continue;
       }
@@ -129,7 +142,7 @@ const Periods = (() => {
       const a=period.get(p);
       if (!Number(r.is_field_goal) && !r.is_free_throw && !r.is_rebound && !r.is_steal &&
           !r.is_block && !r.is_turnover && !r.is_foul) continue;
-      if (!a || !lineup.has(p)) return;
+      if (!a || !lineup.has(p)) return reject('Event outside verified lineup in period '+q);
       let points=0;
       if (Number(r.is_field_goal)) {
         const three=Number(r.shot_value)===3, made=Number(r.shot_result==='Made');
@@ -150,28 +163,29 @@ const Periods = (() => {
       lines[h][q-1]+=points;
       for (const pid of lineup) period.get(pid)[16]+=side.get(pid)===h?points:-points;
     }
-    if (!ended || !linesOK(sides,lines) || game.lines && JSON.stringify(lines)!==JSON.stringify(game.lines)) return;
-    rotations(intervals,side,lines,box,game);
+    if (!ended || !linesOK(sides,lines) || game.lines && JSON.stringify(lines)!==JSON.stringify(game.lines)) return reject('Incomplete or conflicting period scores');
+    const verifiedRotation=!!rotations(intervals,side,lines,box,game);
     const result=[];
     for (const [h,s] of sides.entries()) {
       const periods=box.map(m=>s.ids.map(p=>m.get(p)||null));
       for (const [i,period] of periods.entries()) {
         const active=period.filter(Boolean);
-        if (Math.abs(sum(active,0)-5*length(i+1))>0.01 || sum(active,1)!==lines[h][i]) return;
+        if (Math.abs(sum(active,0)-5*length(i+1))>0.01 || sum(active,1)!==lines[h][i]) return reject('Team minutes or scoring mismatch');
         if (sum(active,16)!==5*(lines[h][i]-lines[1-h][i])) for (const r of active) r[16]=null;
         for (const r of active) r[0]=Math.round(r[0]*10)/10;
       }
       for (const [j,full] of s.full.entries()) {
         const rows=periods.map(period=>period[j]).filter(Boolean);
-        if (!rows.length || Math.abs(sum(rows,0)-full[0])>4 || sum(rows,1)!==full[1]) return;
+        if (!rows.length || Math.abs(sum(rows,0)-full[0])>4) return reject('Player minutes mismatch: '+s.ids[j]);
+        if (sum(rows,1)!==full[1]) return reject('Player scoring mismatch: '+s.ids[j]);
         for (let i=2;i<17;i++) if (full[i]==null || rows.some(r=>r[i]==null) || sum(rows,i)!==full[i])
           for (const row of rows) row[i]=null;
       }
       const starts=s.ids.filter(p=>opening.has(p));
-      if (s.starts.length && s.starts.some(p=>!opening.has(p))) return;
+      if (s.starts.length && s.starts.some(p=>!opening.has(p))) return reject('Opening five disagree with starters');
       result.push({periods,starts,...(validFouls?{fouls:fouls[h]}:{})});
     }
-    return {lines,sides:result};
+    return {lines,sides:result,verifiedRotation};
   }
   return {replay,linesOK};
 })();

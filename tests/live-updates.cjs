@@ -39,6 +39,19 @@ const id=22600476, pid=1642865;
     await context.setOffline(false);
     await page.waitForFunction(()=>Archive.status().attempt && !updating,null,{timeout:180000});
     console.log(await page.textContent('#updateStatus'),await page.textContent('#pendingGames summary'));
+    const verifyDecember=async tab=>{
+      const checks=await tab.evaluate(async()=>Promise.all([22600446,22600451,22600475,22600476].map(async id=>{
+        const g=await Archive.game(id);
+        return [id,g.sides.map(s=>s.record),g.sides.map(s=>s.periods?.map(q=>q.reduce((n,r)=>n+(r?.[1]||0),0))),
+          Updates.missing(g)];
+      })));
+      console.log(JSON.stringify(checks));
+      assert.deepEqual(checks[0][2],[[31,25,32,31],[27,33,19,23]]);
+      assert.deepEqual(checks[1][2],[[39,36,22,25],[26,34,33,24]]);
+      assert.deepEqual(checks[2][1],['17-16','9-25']);
+      assert.deepEqual(checks[3][1],['22-11','17-17']);
+    };
+    await verifyDecember(page);
     const summary=()=>page.evaluate(async ({id,pid})=>{
       const g=await Archive.game(id);
       const logs=[];
@@ -98,6 +111,8 @@ const id=22600476, pid=1642865;
     await reopened.goto(gameURL);
     await reopened.reload();
     await reopened.waitForSelector('.game-score');
+    await verifyDecember(reopened);
+    assert.deepEqual(await reopened.locator('.game-score small').allTextContents(),['22-11','17-17']);
     assert.equal(await reopened.evaluate(()=>localStorage.getItem('courtlog-searches')),old);
     assert.equal(await reopened.locator('.performers b').count(),4);
     await reopened.locator('.game-tabs button').last().click();

@@ -593,16 +593,24 @@ function reportCoverage() {
       ['Individual periods',s.periods],['Absence evidence · partial',s.availability]].map(([k,d])=>[k,d?formattedDate(d):'Unknown'])].map(([k,v])=>'<dt>'+k+'</dt><dd>'+esc(v)+'</dd>').join('');
   const panel=$('pendingGames');
   const recent=Updates.shift(Updates.eastern(Date.now()).date,-7);
-  const count=s.pending.filter(g=>g.date>=recent).length;
-  panel.querySelector('summary').textContent=count+' unresolved recent game'+(count===1?'':'s')+
-    (count<s.pending.length?' · '+(s.pending.length-count)+' older':'');
-  panel.querySelector('div').innerHTML=s.pending.map(g=>{
+  const currentGames=s.pending.filter(g=>g.date>=recent);
+  const count=currentGames.filter(g=>!g.partial).length;
+  panel.querySelector('summary').textContent=count+' incomplete recent final'+(count===1?'':'s')+
+    (currentGames.length>count?' · '+(currentGames.length-count)+' awaiting confirmation':'')+
+    (currentGames.length<s.pending.length?' · '+(s.pending.length-currentGames.length)+' older':'');
+  const groups=new Map();
+  for (const g of s.pending) {
+    const label=Updates.category(g);
+    if (!groups.has(label)) groups.set(label,[]);
+    groups.get(label).push(g);
+  }
+  panel.querySelector('div').innerHTML=[...groups].map(([label,games])=>'<b>'+label+' ('+games.length+')</b>'+games.map(g=>{
     const matchup=g.sides.map(x=>Archive.teams[x.team][0]).join(' @ ');
     const progress=g.sides.every(x=>x.complete)?'Full boxes verified. ':g.partial?'Waiting for source data. ':'Final verified. ';
     const gaps=g.partial && !g.sides.some(x=>x.ids.length)?'': 'Pending: '+Updates.missing(g).join(', ')+'.';
     return '<p><a target="_blank" rel="noopener" href="#game/'+String(g.id).padStart(10,'0')+'">'+esc(matchup)+
-      ' · '+formattedDate(g.date)+'</a><br>'+progress+gaps+'</p>';
-  }).join('');
+      ' · '+formattedDate(g.date)+'</a><br>'+progress+gaps+(g.periodReason?' Reason: '+esc(g.periodReason)+'.':'')+'</p>';
+  }).join('')).join('');
   $('refreshData').disabled=$('retryData').disabled=updating || !online;
 }
 async function refreshed(changed) {
