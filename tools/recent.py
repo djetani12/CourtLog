@@ -40,13 +40,17 @@ def build():
                 if gid in games:
                     games[gid][home+1][2].append([pid, stats])
     hashes = {}
-    boxes = periods = 0
+    boxes = periods = roster = rotations = 0
     for group in sorted({gid // 100 for gid in games}):
         shard = read(f'games/{group % 64}')
         for key, g in unpack(shard[str(group)]).items():
             gid = int(key)
             if gid not in games or not all(s.get('complete') for s in g['sides']):
                 continue
+            if any('Inactive' in s['out'].values() for s in g['sides']):
+                roster = max(roster, g['date'])
+            if g.get('verifiedRotation'):
+                rotations = max(rotations, g['date'])
             boxes = max(boxes, g['date'])
             if not all(s.get('periods') for s in g['sides']):
                 continue
@@ -60,7 +64,7 @@ def build():
             payload = json.dumps(games[gid], separators=(',', ':')).encode()
             hashes[key] = hashlib.sha256(payload).hexdigest()
     result = dict(through=through, team=teams['through'], availability=read('absences')['through'],
-                  boxes=boxes, periods=periods, hashes=hashes)
+                  boxes=boxes, periods=periods, roster=roster, rotations=rotations, hashes=hashes)
     (DATA / 'recent.json').write_text(json.dumps(result, separators=(',', ':'))+'\n')
     print('Recent comparison keys:', len(hashes), 'through', through)
 

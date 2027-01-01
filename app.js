@@ -191,9 +191,11 @@ input.onfocus = () => { if ($('suggestions').hidden) closeMenus(); };
 $('query').onsubmit = e=>{e.preventDefault();search(true);};
 $('clear').onclick = ()=>{ input.value=''; input.focus(); input.oninput(); };
 function leaveGame() {
+  returnLog=null;
+  $('center').hidden=true;
   $('game').hidden=true;
   $('game').replaceChildren();
-  if (location.hash.startsWith('#game')) history.pushState(null,'',location.href.split('#')[0]);
+  if (/^#(game|data)/.test(location.hash)) history.pushState(null,'',location.href.split('#')[0]);
 }
 function showHome() {
   leaveGame();
@@ -340,7 +342,6 @@ function renderProfile(evidence) {
   } else if (!p.count && !rows.length) notes.push('No recorded appearances for this player.');
   else if (!rows.length) notes.push(current.absent || hasWithout(current)?'No confirmed matches.':'No matching games. Try another season or remove a filter.');
   else if (n && rows.length<n) notes.push(rows.length+' of '+n+' requested games found.');
-  if (evidence.skipped) notes.push(evidence.skipped+(evidence.skipped===1?' game':' games')+' skipped: missing box coverage.');
   if (current.period) notes.push('Partial period coverage from 1996–97. Halves exclude overtime.');
   if (summary?.partial) notes.push('Incomplete stats: totals and averages use known values only; rates require all inputs.');
   if (current.absent || (subject==null && hasWithout(current))) {
@@ -352,8 +353,9 @@ function renderProfile(evidence) {
       if (Archive.through>evidence.through) notes.push('After '+formattedDate(evidence.through)+', only explicit non-appearance reports are available.');
     }
   }
-  $('notice').hidden=!notes.length;
-  $('notice').textContent=notes.join(' ');
+  const warnings=subject==null?Center.warnings(evidence,current.period):'';
+  $('notice').hidden=!notes.length && !warnings;
+  $('notice').innerHTML=esc(notes.join(' '))+warnings;
   $('export').disabled = !rows.length;
   $('tableArea').hidden = !rows.length;
 }
@@ -573,7 +575,8 @@ $('examples').querySelectorAll('button').forEach((b,i)=>b.onclick=()=>{
   $('about').close(); input.value=examples[i]; search(true);
 });
 $('toTop').onclick=()=>window.scrollTo({top:0,behavior:'smooth'});
-$('help').onclick=$('dataInfo').onclick=()=>{closeMenus();$('about').showModal();};
+$('dataInfo').onclick=()=>location.hash='data';
+$('help').onclick=()=>{closeMenus();$('about').showModal();};
 $('close').onclick=()=>$('about').close();
 $('about').onclick=e=>{if(e.target===$('about') && !e.target.matches(':hover')) $('about').close();};
 function reportCoverage() {
@@ -585,10 +588,11 @@ function reportCoverage() {
   const label=!online?'Offline':updating?'Updating…':failed?'Update failed':
     s.newData?'New data available'+(s.pending.length?' · partially synchronized':''):
     !s.checked || s.pending.length && s.pending.every(g=>g.partial)?'Waiting for source data':
-    s.errors?.length || s.pending.length?'Partially synchronized':'Fully synchronized with published games';
+    s.errors?.length || s.pending.length?'Partially synchronized':'Latest discovery check complete';
   $('updateStatus').textContent=[updating?label:label+'.',s.saved?'Saved in this browser.':'Memory only — updates will not survive closing this tab.',
     ...(s.errors||[]).slice(0,3),s.errors?.length?'Saved games are still available.':''].join(' ');
-  $('freshness').innerHTML=[['Last attempt',time(s.attempt)],['Successful check',time(s.checked)],
+  $('freshness').innerHTML=[['Last attempt',time(s.history?.[0]?.time||s.attempt)],['Successful check',time(s.checked)],
+    ['Next check · estimated',!online?'When online':s.attempt?time(Math.max(Date.now(),s.attempt+Updates.interval(s,Date.now()))):'When due'],
     ...[['Player logs',s.player],['Team results',s.team],['Verified game boxes',s.boxes],
       ['Individual periods',s.periods],['Absence evidence · partial',s.availability],
       ['Rotations · latest seen',s.coverage?.rotations],['Inactive lists · latest seen',s.coverage?.roster]].map(([k,d])=>[k,d?formattedDate(d):'Unknown'])].map(([k,v])=>'<dt>'+k+'</dt><dd>'+esc(v)+'</dd>').join('');
@@ -618,9 +622,14 @@ function reportCoverage() {
       ' · '+formattedDate(g.date)+'</a><br>'+progress+gaps+report+(g.periodReason?' Reason: '+esc(g.periodReason)+'.':'')+'</p>';
   }).join('')).join('');
   $('refreshData').disabled=$('retryData').disabled=updating || !online;
+  Center.overview(s);
 }
 async function refreshed(changed) {
   reportCoverage();
+  if (!$('center').hidden) {
+    if (changed && !updating) Center.scan();
+    return;
+  }
   if (!changed || pending) return;
   const id=GamePage.resolve(location.hash), token=request;
   if (id) {
@@ -635,17 +644,46 @@ async function refreshed(changed) {
   } else if (current) await run(current,false);
 }
 async function update(mode='auto') {
-  if (updating || !navigator.onLine) return;
+  if (updating || !navigator.onLine || (mode!=='auto' && Center.scanning)) return;
   if (mode==='auto' && !Archive.due()) return;
   updating=true;
   reportCoverage();
-  try {await Archive.update(mode,refreshed);}
-  catch { /* Archive records the provider error; keep the last good view. */ }
-  finally {updating=false;reportCoverage();}
+  const progress=message=>$('operation').textContent=message;
+  progress(typeof mode==='number'?'Checking game…':'Checking public sources…');
+  try {
+    const result=await Archive.update(mode,refreshed,step=>progress('Checking '+step+'…'));
+    progress(result?.reason || Archive.status().history?.[0]?.result || 'Check finished');
+  } catch (e) {progress('Check failed: '+e.message);}
+  finally {
+    updating=false;reportCoverage();
+    if (!$('center').hidden) Center.scan();
+  }
 }
 $('refreshData').onclick=()=>update('manual');
 $('retryData').onclick=()=>update('retry');
+let returnLog;
 async function route() {
+  const data=/^#data(?:\/(\d{10}))?$/.exec(location.hash);
+  $('center').hidden=!data;
+  if (data) {
+    if (current) returnLog={query:current,order,scroll:scrollY,left:$('viewport').scrollLeft};
+    ++request;pending=false;current=null;closeMenus();
+    $('homepage').hidden=$('results').hidden=$('game').hidden=$('status').hidden=true;
+    document.title='Data Center · CourtLog';
+    window.scrollTo(0,0);
+    Center.open(Number(data[1]));
+    return;
+  }
+  if (!location.hash && returnLog) {
+    const prior=returnLog;
+    order=prior.order;
+    await run(prior.query,false);
+    if (current===prior.query) {
+      $('viewport').scrollLeft=prior.left;
+      window.scrollTo(0,prior.scroll);
+    }
+    return;
+  }
   if (!location.hash.startsWith('#game')) return showHome();
   const token=++request;
   pending=false;

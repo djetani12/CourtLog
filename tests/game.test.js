@@ -208,3 +208,48 @@ test('period filters join both sides before limiting; 005 rows come from game bo
   assert.ok(playins.every(r=>r.length===22 && Math.floor(r[1]/1e7)===5));
   assert.equal((await playerLog('Bill Russell last 5 games Q2')).selected.length,0);
 });
+
+const Coverage=require('../center');
+test('season diagnostics distinguish old gaps, partial fields, genuine zeros and upcoming games',async()=>{
+  await ready;
+  for (const year of [2026,2027]) {
+    const rows=await archive.seasonRows(year);
+    assert.ok(rows.length>400);
+    assert.ok(rows.every(r=>Coverage.year(r[0])===year));
+    assert.ok(rows.some(r=>Coverage.diagnose(r,20270101).gaps.includes('Individual quarters')));
+  }
+  const future=Coverage.diagnose([22600999,20270102,1,0,[0,0],[1,0]],20270101);
+  assert.equal(future.status,'Scheduled');
+  assert.deepEqual(future.gaps,[]);
+  const historic=Coverage.diagnose([24600119,19461101,0,0,[0,16],[1,16]],20270101);
+  assert.equal(historic.status,'Historically unsupported');
+  assert.deepEqual(historic.gaps,[]);
+  assert.equal(Coverage.mask(Array(17).fill(0)),0);
+  assert.equal(Coverage.mask(null),0);
+  const row=(await archive.seasonRows(2027)).find(r=>r[0]===22600265);
+  assert.ok(Coverage.diagnose(row,20270101).retry);
+  assert.equal(Coverage.diagnose(row,20270101,null,{result:'Validation failed: unresolved substitution'}).status,'Validation failed');
+});
+
+test('October 25 verified scoring and skipped rows reflect the actual last-N boundary',async()=>{
+  const g=await get(22600118);
+  assert.equal(g.verifiedRotation,true);
+  for (const [h,s] of g.sides.entries()) {
+    assert.deepEqual(Array.from(s.periods,q=>q.reduce((n,r)=>n+(r?.[1]||0),0)),[...g.lines[h]]);
+    for (const [j,r] of s.full.entries()) assert.equal(s.periods.reduce((n,q)=>n+(q[j]?.[1]||0),0),r[1]);
+  }
+  const short=await playerLog('Zach LaVine regular season 1Q stats last 21 games');
+  const longer=await playerLog('Zach LaVine regular season 1Q stats last 22 games');
+  assert.ok(!short.selected.some(r=>r[1]===g.id));
+  const row=longer.selected.find(r=>r[1]===g.id);
+  assert.equal(row[6],4);
+  assert.equal(row[19],null);
+  assert.equal(longer.skipped,0);
+  for (const [name,id] of [['Jared McCain',22600265],['Amen Thompson',22600009]]) {
+    const result=await playerLog(name+' 1Q stats last 50 games');
+    assert.equal(result.selected.length,50);
+    assert.deepEqual(Array.from(result.skippedGames,r=>r[1]),[id]);
+    assert.ok(result.skippedGames[0][0]>=result.selected[0][0]);
+    assert.ok(!result.selected.some(r=>r[1]===id));
+  }
+});

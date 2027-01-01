@@ -36,6 +36,9 @@ def main(target):
     assert len(archive['meta']['players']) == len(archive['logs'])
     embedded = json.dumps(archive, separators=(',',':')).replace('<',r'\u003c')
     # Leave the period shards inert on the homepage and while searching logs.
+    html = html.replace('<script src="center.js"></script>',
+                        '<script type="application/json" id="seasonIndex">'+text('data/coverage.json')+
+                        '</script>\n<script src="center.js"></script>')
     shards = []
     for part in range(64):
         data = text(f'data/games/{part}.json')
@@ -45,7 +48,7 @@ def main(target):
     assert '</script' not in worker.lower()
     html = html.replace('<script src="updates.js"></script>',
                         '<script type="text/plain" id="feedWorker">'+worker+'</script>\n<script src="updates.js"></script>')
-    for module in ('stats.js','periods.js','updates.js','archive.js','game.js','app.js'):
+    for module in ('stats.js','periods.js','updates.js','archive.js','game.js','center.js','app.js'):
         code = '<script>\n'+text(module)+'\n</script>'
         if module == 'archive.js':
             code = '\n'.join(shards)+'\n<script type="application/json" id="archive">'+embedded+'</script>\n'+code

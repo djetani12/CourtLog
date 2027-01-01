@@ -16,6 +16,7 @@ CourtLog is a personal NBA research tool for asking repeated game-log questions 
 | 6. Automatic updates | Browser-only Moore and SportsDataverse checks; one IndexedDB game overlay for all views. See [coverage, recovery and limitations](DATA_GUIDE.md#automatic-reconciliation). |
 | 6.1. Update reliability | Verified opening substitutions, initial-aware aliases, field-level retry, regular-season scoreboard records and separate counts for incomplete finals and unconfirmed games. |
 | 6.2. Supplementary updates | Per-game NBA JSON, ESPN web final checks, exact clock and stint reconciliation, rotation and inactive coverage dates. |
+| 7. Data Center | Season diagnostics, search-specific gaps, individual game retries, bounded update history and verified stint scoring corrections. See [recovery notes](DATA_GUIDE.md#coverage-diagnostics-and-recovery). |
 
 ### Dated checks, not live guarantees
 
@@ -33,7 +34,7 @@ The December 29, 2026 archive was documented with 1,459,397 base appearances, 4,
 | [stats.js](../stats.js) | Parser, entity resolution, eligibility, period logic, calculations and formatting |
 | [updates.js](../updates.js), [periods.js](../periods.js), [feed-worker.js](../feed-worker.js) | Provider adapters, evidence checks, corrections, Parquet worker and event reconstruction |
 | [archive.js](../archive.js) | Local/embedded data, selective decompression, update overlay, evidence, media and game hydration |
-| [game.js](../game.js), [app.js](../app.js) | Game rendering; then startup, routing, search, UI state, sorting, history and export |
+| [game.js](../game.js), [center.js](../center.js), [app.js](../app.js) | Game rendering; then startup, routing, search, UI state, sorting, history and export |
 | [tools](../tools), [data](../data), [media](../media) | Offline importers, tracked processed archives and bundled artwork/fonts. Never hand-edit generated logs or ship fixtures. |
 | [package.py](../tools/package.py) | Literal source substitutions, embedded JSON and assets → ignored CourtLog.html. Never edit the output. |
 | [tests](../tests) | Stats, filters, teams, games, update regressions and Playwright browser flows |

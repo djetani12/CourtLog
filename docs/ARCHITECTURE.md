@@ -45,7 +45,8 @@ flowchart TD
 2. [periods.js](../periods.js) checks line scores, lineups and period sums. [updates.js](../updates.js) adapts provider formats, discovers games and reconciles independent sections. [feed-worker.js](../feed-worker.js) uses the checked-in [Parquet reader](../vendor/parquet.js) to decode season files off the UI thread.
 3. [archive.js](../archive.js) defines Archive, detects embedded JSON and manages data, artwork and updates. See [data guide](DATA_GUIDE.md) for each builder and schema.
 4. [game.js](../game.js) defines GamePage: hash resolution and rendering Summary, team and period boxes.
-5. [app.js](../app.js) wires events, loads history, and calls start. It disables input during Archive.init, reads metadata, reserves and picture inventory, tries the saved delta, builds the roster, reports coverage, registers hashchange and calls route. Without a game hash, showHome displays recent searches without running one.
+5. [center.js](../center.js) decodes coverage flags, combines per-season rows with the canonical overlay and renders Data Center and search diagnostics. The seasonal directory is an inert JSON script in the portable file and fetched only on demand in source mode.
+6. [app.js](../app.js) wires events, loads history, and calls start. It disables input during Archive.init, reads metadata, reserves and picture inventory, tries the saved delta, builds the roster, reports coverage, registers hashchange and calls route. The #data and #data/ID routes open diagnostics. With no route, showHome displays recent searches without running one.
 
 ## Trace a search
 

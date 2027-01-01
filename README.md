@@ -90,7 +90,7 @@ For full games, **Regular season** is the default except for opponent searches, 
 
 Try **Stephen Curry last 25 games in first quarter** or **Luka 2H with Austin Reaves vs Warriors without Stephen Curry**. Switch with Full Game, 1Q–4Q or 1H–2H. Q1, 1st quarter, first quarter and equivalent half forms work too. Periods default to all game types (regular, playoffs and play-in); an explicit season choice survives switches. History restores the selection and CSV filenames include the split.
 
-Only verified appearances count toward the requested number, including scoreless appearances. Period coverage is partial from 1996–97; skipped games are reported. Halves sum Q1+Q2 or Q3+Q4, never OT. Both quarters need coverage, but playing in just one qualifies. Unknown components stay unknown. Totals and averages use known values for each field; percentages use combined inputs from appearances with every required value known. Minutes use summed seconds. Full games include overtime. New period boxes can arrive after the full game; open **? → Data Updates** to see pending coverage.
+Only verified appearances count toward the requested number, including scoreless appearances. Period coverage is partial from 1996–97; expand the skipped-game and incomplete-stat notices for dates, fields, game links and diagnostics. Halves sum Q1+Q2 or Q3+Q4, never OT. Both quarters need coverage, but playing in just one qualifies. Unknown components stay unknown. Totals and averages use known values for each field; percentages use combined inputs from appearances with every required value known. Minutes use summed seconds. Full games include overtime. New period boxes can arrive after the full game; open **Data Center** to see pending coverage.
 
 ### Combining player filters
 
@@ -112,7 +112,14 @@ The supplied player archive includes 1,459,397 appearances by 4,971 players thro
 
 **Double-click as before.** Online, every view (including a direct game link) checks when due. Leave a tab open to check roughly every 15 minutes during scheduled NBA windows, hourly with recent gaps, otherwise every three hours. Browsers may suspend hidden tabs. Nothing runs with the file closed. On reopening, CourtLog checks intervening seasons, revisits the last seven days for late finals and corrections, and retries older unresolved games. It uses Eastern game dates, not your computer's calendar day. No helper, background service, key, account or recurring rebuild is required.
 
-**? → Data Updates** shows the latest date per category, not a guarantee every game is complete. Rotation and inactive dates show the newest evidence seen, not a guarantee for each team. Expand unresolved games for specific gaps. **Check for updates** requests a reconciliation now; **Retry missing data** also bypasses the timer and focuses supplemental downloads on incomplete games. Verified team results and full boxes can appear before individual splits, inactive lists or other details. Team coverage starts with 71,823 bundled paired finals. A missing absence report is never proof of participation.
+**Data Center** is next to History. Open it directly with `#data` or use a game ID, for example `#data/0022600118`. **?** still opens search help. Latest dates show evidence seen, not guaranteed coverage. Check the separate counts for scheduled games, reported live games, unconfirmed results and incomplete finals.
+
+- **Check for updates** looks for new games, late statistics and corrections now.
+- **Retry missing data** revisits unresolved browser updates without waiting for the next automatic pass.
+- **Scan for missing data** checks the selected season against the local compact index and browser updates, even offline. Choose an older season or filter by team, player appearance, game ID, dates, category or status. Expand a matchup for side-specific gaps.
+- **Retry this game** requests supporting evidence for one eligible game, including older bundled games outside automatic discovery. A season event file may be needed. Only compatible verified improvements are saved. A failed check does not prove a statistic was never published.
+
+The last 24 update attempts and observed source dates are local to your browser. The scanner cannot detect games absent from every local source. Historical support varies. A missing inactive report is never proof of participation. See [coverage diagnostics and recovery](docs/DATA_GUIDE.md#coverage-diagnostics-and-recovery).
 
 The app reads public Moore CSV ranges, SportsDataverse season and per-game NBA files, and ESPN web scoreboard results for unresolved scheduled games, without sending your queries. These are published datasets, **not a live scoreboard**. Results may arrive the next day or later. A 15-minute check interval is not a promise of coverage within two hours of the buzzer. A failed check leaves the bundle and prior results usable; try again online later. No external download is needed to search locally.
 

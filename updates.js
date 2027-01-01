@@ -253,7 +253,7 @@ const Updates=(()=>{
       delete result.rotation;
       for (const s of result.sides) delete s.exact;
     }
-    if (!result.partial) delete result.live;
+    if (!result.partial) {delete result.live;delete result.scheduled;}
     return verify(result);
   }
 
@@ -360,6 +360,7 @@ const Updates=(()=>{
     // conflicting participation or lose a known cell to a weaker replay.
     for (const [h,s] of g.sides.entries()) if (s.periods) {
       const next=result.sides[h].periods;
+      if (next.length!==s.periods.length) return;
       if (!same(g.lines,result.lines)) return;
       for (const [q,period] of s.periods.entries()) for (const [j,row] of period.entries()) {
         const incoming=next[q][j];
@@ -383,9 +384,10 @@ const Updates=(()=>{
     }
     g.lines=result.lines;
     result.sides.forEach((s,h)=>Object.assign(g.sides[h],s));
+    return true;
   }
   function category(g) {
-    if (g.partial) return g.live?'Last reported in progress':'Awaiting provider confirmation';
+    if (g.partial) return g.scheduled?'Scheduled':g.live?'Last reported in progress':'Awaiting provider confirmation';
     return g.sides.every(s=>s.total && s.complete)?'Partial supplementary statistics':'Missing essential statistics';
   }
   function missing(g) {
@@ -402,7 +404,7 @@ const Updates=(()=>{
         'FTM','FTA','offensive rebounds','defensive rebounds','turnovers','fouls','plus/minus'];
       fields.forEach((field,i)=>{if (rows.some(r=>r[i]==null)) list.push('quarter '+field);});
     }
-    if (!g.sides.every(s=>s.inactive)) list.push('inactive reports');
+    if (!g.sides.every(s=>s.inactive || Object.values(s.out).includes('Inactive'))) list.push('inactive reports');
     return list;
   }
 
@@ -423,6 +425,7 @@ const Updates=(()=>{
       const [g]=matches;
       if (!status?.completed) {
         g.live=status?.state==='in';
+        g.scheduled=status?.state==='pre';
         continue;
       }
       const scores=pair.map(t=>num(t.score));
@@ -456,7 +459,7 @@ const Updates=(()=>{
         const r=Object.fromEntries(keys.map(k=>[k.toLowerCase(),row[set.headers.indexOf(k)]]));
         if (Number(r.game_id)!==g.id || team(r.team_id)!==g.sides[h].team ||
             keys.some(k=>r[k.toLowerCase()]==null)) throw Error('Invalid rotation row');
-        return {...r,rotation_complete:true};
+        return {...r,player_pts:row[set.headers.indexOf('PLAYER_PTS')],rotation_complete:true};
       });
     });
   }
@@ -501,13 +504,132 @@ const Updates=(()=>{
     return merge(g,box);
   }
 
-  async function parquet(name,year,params={}) {
+  // Targeted retries don't advance the automatic cursor or fetch Moore's
+  // newest-first ranges back to a historical date. Keep one season of bytes
+  // briefly, transferring a copy to each worker.
+  const cachedFiles=new Map();
+  async function seasonFile(name,year,reuse) {
+    const key=name+year, old=cachedFiles.get(key);
+    if (reuse && old?.until>Date.now()) return old.file.slice(0);
     const path=name==='tv'?'hoopR-nba-data/main/nba/schedules/parquet/nba_schedule':
       'hoopR-nba-stats-data/main/nba_stats/'+files[name];
     const res=await fetch(raw+path+'_'+year+'.parquet',options());
     if (!res.ok || Number(res.headers.get('Content-Length'))>64000000) throw Error('HTTP '+res.status);
     const file=await res.arrayBuffer();
     if (file.byteLength>64000000) throw Error('Unexpected download size');
+    if (reuse || name==='plays') {
+      for (const [k,v] of cachedFiles) if (v.year!==year || v.until<Date.now()) cachedFiles.delete(k);
+      const entry={year,file:file.slice(0),until:Date.now()+10*minute};
+      cachedFiles.set(key,entry);
+      setTimeout(()=>{if (cachedFiles.get(key)===entry) cachedFiles.delete(key);},10*minute);
+    }
+    return file;
+  }
+  async function repair(original,{json=publicJSON,table=parquet,publish=async()=>{},progress=()=>{}}={}) {
+    const {id,date}=original, errors=[];
+    const year=Math.floor(id/100000)%100+2001;
+    if (date>eastern(Date.now()).date || original.scheduled && date===eastern(Date.now()).date || original.live)
+      return {changed:false,errors,reason:'Awaiting final confirmation'};
+    let g=structuredClone(original);
+    g.names??={};
+    for (const s of g.sides) if (Object.values(s.out).includes('Inactive')) s.inactive=true;
+    const read=(name,params)=>table(name,year,{...params,reuse:true});
+    async function attempt(name,fn) {
+      progress(name);
+      try {return await fn();}
+      catch (e) {errors.push(name+': '+e.message);}
+    }
+    async function rawGame(endpoint,apply) {
+      return attempt(endpoint,async()=>{
+        const data=await json(endpoint,g);
+        if (!data) throw Error('Source unavailable for this game');
+        return apply(data);
+      });
+    }
+    let saved=structuredClone(g), changed=false;
+    if (g.partial) {
+      const scheduled=await attempt('schedule',async()=>schedule(await read('schedule'),date,date,new Set([id]),new Set())[id]);
+      if (!scheduled || scheduled.partial || !identity(g,scheduled))
+        return {errors,reason:errors.join('; ')||'Awaiting final confirmation',changed:false};
+      g=merge(g,scheduled);
+    }
+    // Never replace a known result with a partial or conflicting box, or
+    // discard an already published side's period rows.
+    if (g.sides.some(s=>!s.complete || !s.total || s.starts.length!==5)) {
+      let next=await rawGame('boxscoretraditionalv3',data=>traditional(g,data));
+      if (!next) next=await attempt('Season boxes',async()=>{
+        const box=blank(id,date,...g.sides.map(s=>s.team));
+        final(box,g.sides.map(s=>s.pts),g.sides[Number(g.sides[1].pts>g.sides[0].pts)].team);
+        const [teams,players]=await Promise.all([read('team'),read('player')]);
+        sports({[id]:box},teams,players,[]);
+        if (!box.sides.every(s=>s.complete)) throw Error('Incomplete or unreconciled season box');
+        return merge(g,box);
+      });
+      if (next && next.sides.every((s,h)=>{
+        const prev=original.sides[h];
+        return s.complete && (!prev.periods || s.periods) &&
+          (!prev.starts.length || prev.starts.every(p=>s.starts.includes(p))) &&
+          prev.ids.every((p,j)=>s.ids.includes(p) && (!prev.complete ||
+            same(prev.full[j],s.full[s.ids.indexOf(p)]))) && (!prev.total || same(s.total,prev.total));
+      })) g=next;
+      else if (next) errors.push('Validation conflict with existing box');
+    }
+
+    async function commit() {
+      if (g.partial || original.partial && !g.sides.every(s=>s.complete)) return;
+      const before=missing(saved), after=missing(g);
+      if (after.some(k=>!before.includes(k) && !(k.startsWith('quarter ') && before.includes('individual quarters')))) return;
+      if (!before.some(k=>!after.includes(k)) && !g.sides.some((s,h)=>
+        s.inactive && !saved.sides[h].inactive && !Object.values(saved.sides[h].out).includes('Inactive') ||
+        s.periods && (!saved.sides[h].periods || s.periods.some((q,i)=>q.some((row,j)=>
+          row?.some((v,k)=>v!=null && saved.sides[h].periods[i]?.[j]?.[k]==null)))))) return;
+      saved=structuredClone(g);
+      await publish({[id]:saved});
+      changed=true;
+    }
+    await commit();
+    if (!g.lines || g.sides.some(s=>!s.inactive)) {
+      await rawGame('boxscoresummaryv3',data=>{
+        const copy=structuredClone(g);
+        summary(copy,data);
+        g.lines=copy.lines;
+        g.names=copy.names;
+        g.jersey=copy.jersey;
+        copy.sides.forEach((s,h)=>{
+          if (!s.inactive) return;
+          const side=g.sides[h];
+          side.inactive=true;
+          for (const [pid,value] of Object.entries(s.out)) {
+            if (value==='Inactive' && !side.out[pid]?.startsWith('Inactive -')) side.out[pid]=value;
+          }
+        });
+      });
+      await commit();
+    }
+    if (g.sides.every(s=>s.complete) && missing(g).some(k=>/quarter|starter|line score/.test(k))) {
+      const rows=await rawGame('gamerotation',data=>gameRotations(g,data)) ||
+        await attempt('Season rotations',async()=>(await read('rotations')).filter(r=>Number(r.game_id)===id));
+      if (rows && !g.verifiedRotation && g.sides.every(s=>s.periods)) {
+        const rotation=Periods.upgrade(g,rows);
+        if (rotation) {g.rotation=rotation;g.verifiedRotation=true;await commit();}
+      }
+      if (missing(g).some(k=>/quarter|starter|line score/.test(k))) {
+        const results=await attempt('plays',()=>read('plays',{games:{[id]:g},rotations:{[id]:rows||[]}}));
+        const result=results?.[id];
+        if (result?.sides) {
+          if (!applyPeriods(g,result)) errors.push('Validation conflict with saved periods');
+          await commit();
+        } else if (results) errors.push(result?.reason?'Validation failed: '+result.reason:'Source unavailable: no events in season file');
+      }
+    }
+    const unresolved=missing(saved);
+    if (unresolved.includes('verified player boxes') && !errors.length) errors.push('Validation failed: full boxes not reconciled');
+    return {changed,errors,unresolved,reason:unresolved.length?
+      errors.join('; ')||'No additional verified values published':'Complete and verified'};
+  }
+
+  async function parquet(name,year,{reuse=false,...params}={}) {
+    const file=await seasonFile(name,year,reuse);
     const embedded=document.getElementById('feedWorker');
     const url=embedded?URL.createObjectURL(new Blob([embedded.textContent],{type:'text/javascript'})):null;
     const worker=new Worker(url||'feed-worker.js');
@@ -540,8 +662,9 @@ const Updates=(()=>{
     const manual=mode!=='auto';
     const sweep=manual || !state.sweep || now-state.sweep>=24*60*minute;
     const previouslyComplete=new Set(Object.values(games).filter(g=>g.sides.every(s=>s.complete)).map(g=>g.id));
-    const pending=new Set(Object.values(games).filter(g=>(g.date>=recent || sweep) && missing(g).length).map(g=>g.id));
-    const years=new Set(), days=new Set(), errors=[];
+    const pending=new Set(Object.values(games).filter(g=>(g.date>=recent || sweep && !g.targeted) && missing(g).length).map(g=>g.id));
+    const years=new Set(), days=new Set(), errors=[], upcoming=[], sources={...state.sources};
+    const checks={...state.checks};
     for (let y=season(today);y>=season(from);y--) years.add(y);
     for (const id of pending) years.add(season(games[id].date));
     async function attempt(label,task,fallback) {
@@ -581,6 +704,10 @@ const Updates=(()=>{
     if (details) await Promise.all(['TeamStatistics','PlayerStatistics'].map(getFile));
     const fresh=await attempt('Moore',()=>moore(csvData),null) ||
       await attempt('Moore finals',()=>moore({...csvData,PlayerStatistics:[]}),{});
+    function observed(key,g) {
+      if (!g.partial) sources[key]=Math.max(sources[key]||0,g.date);
+    }
+    for (const g of Object.values(fresh)) observed('Moore',g);
     let scheduleOK=true, found=false;
     function stage(g) {
       if (same(g,games[g.id])) return;
@@ -598,13 +725,23 @@ const Updates=(()=>{
       const rows=await read('schedule');
       const scheduled=rows && await attempt('Schedule '+year,()=>schedule(rows,from,today,pending,days,through,games),null);
       if (!scheduled) scheduleOK=false;
+      else for (const r of rows) {
+        const date=dateOf(r.game_date), id=Number(r.game_id);
+        if (type(id) && date>today && date<=shift(today,7) && validTeam(team(r.away_team_id)) && validTeam(team(r.home_team_id)))
+          upcoming.push([id,date,team(r.away_team_id),team(r.home_team_id)]);
+      }
       const batch=scheduled||{};
+      for (const g of Object.values(batch)) observed('NBA schedule',g);
       const selected=Object.values(fresh).filter(g=>season(g.date)===year && (g.date>=from || pending.has(g.id)) && g.date<=today);
       if (json) for (const date of [shift(today,-1),today]) {
         if (!Object.values(batch).some(g=>g.date===date && g.partial && (!fresh[g.id] || fresh[g.id].partial) &&
             (!games[g.id] || games[g.id].partial))) continue;
         const board=await request('Scoreboard '+date,()=>json('scoreboard',date));
-        if (board) await attempt('Scoreboard '+date,()=>scoreboard(batch,date,board.events));
+        if (board) {
+          const pending=Object.values(batch).filter(g=>g.partial && g.date===date);
+          await attempt('Scoreboard '+date,()=>scoreboard(batch,date,board.events));
+          for (const g of pending) observed('ESPN',g);
+        }
       }
       const needBoxes=Object.values(batch).some(g=>!g.partial && !fresh[g.id]?.sides.every(s=>s.complete) &&
         (g.date>through && !games[g.id]?.sides.every(s=>s.complete) || due));
@@ -631,6 +768,7 @@ const Updates=(()=>{
       for (const id of pending) if (season(games[id].date)===year) batch[id]??=games[id];
       const work={};
       for (const g of Object.values(batch)) {
+        checks[g.id]=now;
         let old=games[g.id];
         if (!old && g.date<=through) {
           // Never shadow a bundled final with discovery or player-only data.
@@ -696,7 +834,7 @@ const Updates=(()=>{
           return value;
         });
         if (retries[key]?.after>now && retries[key]!==state.retries?.[key]) failures++;
-        if (data) return attempt(key,()=>apply(data));
+        if (data) return attempt(key,()=>{const result=apply(data);observed('NBA JSON',g);return result;});
       }
       async function pairs(list,task) {
         for (let i=0;i<list.length;i+=2) await Promise.all(list.slice(i,i+2).map(task));
@@ -737,7 +875,7 @@ const Updates=(()=>{
         if (periods) deep[year]=now;
         for (const [id,g] of Object.entries(targets)) {
           const result=periods?.[id];
-          if (result?.sides) applyPeriods(g,result);
+          if (result?.sides) {applyPeriods(g,result);observed('Periods',g);}
           else if (!g.sides[0].periods) g.periodReason=result?.reason ||
             (periods?'No published events in this snapshot':'Event download or decoding failed');
         }
@@ -753,15 +891,16 @@ const Updates=(()=>{
       await flush();
     }
     const checked=scheduleOK || !!csvData.Games && !errors.some(e=>e.startsWith('Moore'));
-    const waiting=Object.values(games).some(g=>g.date<today && g.date>=recent && missing(g).length);
+    const waiting=Object.values(games).some(g=>!g.scheduled && g.date<today && g.date>=recent && missing(g).length);
     const playerSlice=!!csvData.PlayerStatistics && !errors.some(e=>e.startsWith('Moore'));
-    const next={...state,attempt:now,sweep:sweep?now:state.sweep,failed:!checked,days:scheduleOK?[...days]:undefined,
-      errors,waiting,deep,retries,coverage,supplement,absent,
+    for (const id of Object.keys(checks)) if (!games[id] || !missing(games[id]).length) delete checks[id];
+    const next={...state,checks,attempt:now,sweep:sweep?now:state.sweep,failed:!checked,days:scheduleOK?[...days]:undefined,
+      errors,waiting,deep,retries,coverage,supplement,absent,sources,upcoming:scheduleOK?upcoming:state.upcoming,
       failures:checked?0:(state.failures||0)+1,
       checked:checked?now:state.checked,scanned:scheduleOK?today:state.scanned,
       detail:details && csvData.PlayerStatistics && csvData.TeamStatistics?now:state.detail};
     return {state:next,changed:found,checked,playerSlice};
   }
-  return {refresh,scoreboard,summary,traditional,gameRotations,matchesBundle,legacy,moore,parse,merge,missing,category,record,applyPeriods,schedule,sports,eastern,interval,shift,identity,verify};
+  return {repair,refresh,scoreboard,summary,traditional,gameRotations,matchesBundle,legacy,moore,parse,merge,missing,category,record,applyPeriods,schedule,sports,eastern,interval,shift,identity,verify};
 })();
 if (typeof module!=='undefined') module.exports=Updates;

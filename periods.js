@@ -158,6 +158,30 @@ const Periods = (() => {
     return true;
   }
 
+  // An official scoring correction can lag in the event stream. Only use
+  // directly reported points from whole stints contained in one period.
+  // Never distribute a spanning stint or guess which shot changed hands.
+  function stintPoints(pid,full,box,intervals) {
+    const stints=intervals.filter(r=>Number(r.person_id)===pid);
+    if (stints.some(r=>r.player_pts==null || !Number.isSafeInteger(Number(r.player_pts)) ||
+        Number(r.player_pts)<0 || Number(r.in_time_real)===Number(r.out_time_real) && Number(r.player_pts))) return false;
+    if (stints.reduce((n,r)=>n+Number(r.player_pts),0)!==full[1]) return false;
+    let start=0;
+    for (const [i,period] of box.entries()) {
+      const end=start+10*length(i+1), row=period.get(pid);
+      const active=stints.filter(r=>Number(r.in_time_real)<end && Number(r.out_time_real)>start);
+      if (row && active.length && active.every(r=>Number(r.in_time_real)>=start && Number(r.out_time_real)<=end)) {
+        const pts=active.reduce((n,r)=>n+Number(r.player_pts),0);
+        if (pts!==row[1]) {
+          row[1]=pts;
+          row.fill(null,6,12);
+        }
+      }
+      start=end;
+    }
+    return true;
+  }
+
   function replay(game,events,intervals=[],reject=()=>undefined) {
     const {sides,id}=game, side=new Map(), names=new Map();
     if (!events.length || sides.some(s=>!s.complete)) return reject('Missing events or full boxes');
@@ -258,6 +282,10 @@ const Periods = (() => {
     }
     if (!ended || !linesOK(sides,lines) || game.lines && JSON.stringify(lines)!==JSON.stringify(game.lines)) return reject('Incomplete or conflicting period scores');
     const rotation=rotations(intervals,side,lines,box,game);
+    if (rotation) for (const s of sides) for (const [j,p] of s.ids.entries()) {
+      const rows=box.map(m=>m.get(p)).filter(Boolean);
+      if (sum(rows,1)!==s.full[j][1]) stintPoints(p,s.full[j],box,intervals);
+    }
     const result=[];
     for (const [h,s] of sides.entries()) {
       const periods=box.map(m=>s.ids.map(p=>m.get(p)||null));

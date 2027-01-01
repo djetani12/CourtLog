@@ -132,7 +132,7 @@ const id=22600476, pid=1642865;
       return [['NYK','UTA'][i],Number(t.score),t.linescores.length];
     }));
     console.log('Second public game',second);
-    await page.click('#help');
+    await page.click('#dataLink');
     await page.click('#retryData');
     await page.waitForFunction(()=>!updating,null,{timeout:180000});
     assert.deepEqual(await summary(),result);

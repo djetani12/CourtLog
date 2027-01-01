@@ -322,5 +322,43 @@ def build(folder, cache):
     build_recent()
 
 
+def repair(plays, rotations_file, *ids):
+    """Incremental replay of missing pairs only, using the same verifier as Retry."""
+    import subprocess
+    result = json.loads(subprocess.check_output(
+        ['node', 'tools/replay_games.cjs', plays, rotations_file, *ids]))
+    shards = {}
+    for key in ids:
+        box = result.get(key, {})
+        if not box.get('sides'):
+            continue
+        group = int(key)//100
+        part = group % 64
+        if part not in shards:
+            shards[part] = read(f'games/{part}')
+        shard = shards[part]
+        games = unpack(shard[str(group)])
+        g = games[key]
+        assert line_ok(g['sides'], box['lines']) and g.get('lines', box['lines']) == box['lines']
+        g['lines'] = box['lines']
+        for s, verified in zip(g['sides'], box['sides'], strict=True):
+            assert not s.get('periods') and s['complete']
+            s['periods'] = verified['periods']
+            if not s['starts']:
+                s['starts'] = verified['starts']
+        if box.get('verifiedRotation'):
+            g.update(verifiedRotation=True, rotation=box['rotation'])
+        shard[str(group)] = base64.b64encode(gzip.compress(compact(games).encode(), compresslevel=6, mtime=0)).decode()
+    for part, shard in shards.items():
+        (DATA/f'games/{part}.json').write_text(compact(shard))
+    from recent import build as build_recent
+    build_recent()
+
+
 if __name__=='__main__':
-    build(Path(sys.argv[1]),Path(sys.argv[2]))
+    if sys.argv[1] == '--repair':
+        repair(*sys.argv[2:])
+    else:
+        build(Path(sys.argv[1]),Path(sys.argv[2]))
+    from coverage_index import build as build_coverage
+    build_coverage()

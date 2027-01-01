@@ -106,7 +106,7 @@ const Archive = (() => {
     }));
     const candidates=Stats.selectTeam(primary,{...q,conditions,n:null},people);
     const selected=[];
-    let skipped=0;
+    const skippedGames=[];
     // Scan newest batches first. Only access the subject's aligned box row.
     for (let end=candidates.length;end>0 && active();end-=64) {
       const batch=candidates.slice(Math.max(0,end-64),end).reverse();
@@ -120,13 +120,13 @@ const Archive = (() => {
         return q.period?Stats.periodStats(side,q.id,q.period):side.full?.[side.ids.indexOf(q.id)];
       }));
       for (const [i,stats] of boxes.entries()) {
-        if (stats===undefined) skipped++;
+        if (stats===undefined) skippedGames.push(batch[i].slice(0,5));
         else if (stats) selected.push(batch[i].slice(0,5).concat(stats));
         if (selected.length===q.n) break;
       }
       if (selected.length===q.n) break;
     }
-    return {...coverage,selected:selected.reverse(),skipped};
+    return {...coverage,selected:selected.reverse(),skipped:skippedGames.length,skippedGames};
   }
   async function game(id) {
     if (!overlay[id]) return baseGame(id);
@@ -151,6 +151,16 @@ const Archive = (() => {
       if (side.full.some(r=>!r) || (index && side.total?.[1]!==side.pts)) throw Error('Game archive mismatch');
     }));
     return {...game,id};
+  }
+  let directory;
+  async function seasonRows(year) {
+    const embedded=document.getElementById('seasonIndex');
+    directory??=embedded?JSON.parse(embedded.textContent):await json('data/coverage.json');
+    return unpack(directory[year]);
+  }
+  async function appearances(id) {
+    const index=await teamArchive();
+    return new Set([...(await games(id)),...(index.played[id]||[]).filter(retained)].map(r=>r[1]));
   }
   async function teamSelection(query) {
     const index=await teamArchive();
@@ -265,9 +275,12 @@ const Archive = (() => {
   }
   function status() {
     const today=Updates.eastern(Date.now()).date;
-    const pending=Object.values(overlay).filter(g=>g.date<=today && Updates.missing(g).length)
+    const pending=Object.values(overlay).filter(g=>!g.scheduled && g.date<=today && Updates.missing(g).length)
       .sort((a,b)=>Number(a.partial)-Number(b.partial)||b.date-a.date||b.id-a.id);
-    return {...state,saved,pending,player:delta.through,team:delta.team,boxes:delta.boxes,
+    return {...state,saved,pending,coverage:{
+      roster:Math.max(state.coverage?.roster||0,recent?.roster||0),
+      rotations:Math.max(state.coverage?.rotations||0,recent?.rotations||0)
+    },player:delta.through,team:delta.team,boxes:delta.boxes,
       periods:delta.periods,availability:delta.availability};
   }
   async function persist(changes) {
@@ -291,7 +304,7 @@ const Archive = (() => {
   function due(now=Date.now()) {
     return !state.attempt || now<state.attempt || now-state.attempt>=Updates.interval(state,now);
   }
-  async function update(mode='manual',notify=()=>{}) {
+  async function update(mode='manual',notify=()=>{},progress=()=>{}) {
     if (busy) return;
     busy=true;
     async function check() {
@@ -300,31 +313,74 @@ const Archive = (() => {
       }
       const now=Date.now();
       if (mode==='auto' && !due(now)) return;
-      state={...state,attempt:now,snapshot:meta.through};
+      const target=typeof mode==='number';
+      const before=new Map(Object.values(overlay).map(g=>[g.id,Updates.missing(g).length]));
+      const touched=new Set();
+      let problem, outcome;
+      state={...state,...(target?{}:{attempt:now}),snapshot:meta.through};
       notify(false);
       const publish=async changes=>{
-        for (const g of Object.values(changes)) g.snapshot=meta.through;
+        for (const g of Object.values(changes)) {
+          g.snapshot=meta.through;
+          touched.add(g.id);
+          if (target) {
+            state.coverage={...state.coverage};
+            if (g.verifiedRotation) state.coverage.rotations=Math.max(state.coverage.rotations||0,g.date);
+            if (g.sides.some(s=>s.inactive)) state.coverage.roster=Math.max(state.coverage.roster||0,g.date);
+          }
+          if (target && g.date<=meta.through && (!overlay[g.id] || overlay[g.id].targeted)) g.targeted=true;
+        }
         overlay={...overlay,...changes};
         rebuild();
         await persist(changes);
         notify(true);
       };
       try {
+        if (target) {
+          const g=await game(mode);
+          if (!g) throw Error('Game unavailable in this archive');
+          before.set(mode,Updates.missing(g).length);
+          g.names??={};
+          for (const p of players) if (g.sides.some(s=>s.ids.includes(p.id))) g.names[p.id]=p.name;
+          outcome=await Updates.repair(g,{publish,progress});
+          return outcome;
+        }
         const result=await Updates.refresh({games:{...overlay},state,through:meta.through,baseGame,hashes:recent?.hashes,publish,mode,now});
         state={...result.state,newData:result.changed};
         if (!result.checked && !result.changed && !result.playerSlice) throw Error(state.errors.join('; ')||'No verified schedule');
         return {changed:result.changed,saved};
       } catch (e) {
-        state={...state,errors:[e.message],failed:true,failures:state.failures||1,newData:false};
+        problem=e.message;
+        if (!target) state={...state,errors:[e.message],failed:true,failures:state.failures||1,newData:false};
         throw e;
-      } finally {await persist({});}
+      } finally {
+        let added=0,repaired=0;
+        for (const id of touched) {
+          const g=overlay[id];
+          if (!before.has(id) && g.date>meta.through && !g.partial) added++;
+          if (before.has(id) && Updates.missing(g).length<before.get(id)) repaired++;
+        }
+        const result=problem || outcome?.reason || (state.errors?.length?'Partial check':state.newData?'Changes saved':'Checked');
+        const entry={time:now,mode:target?'Game '+String(mode).padStart(10,'0'):mode,result,added,
+          repaired:target?Number(!!outcome?.changed):repaired,
+          unresolved:target?outcome?.unresolved?.length:status().pending.filter(g=>!g.partial).length,
+          errors:(target?outcome?.errors:state.errors)?.slice(0,4)};
+        state.history=[entry,...(state.history||[])].slice(0,24);
+        if (target) {
+          state.attempts={...state.attempts,[mode]:{time:now,result}};
+          const oldest=Object.keys(state.attempts).sort((a,b)=>state.attempts[b].time-state.attempts[a].time);
+          for (const id of oldest.slice(128)) delete state.attempts[id];
+          if (outcome?.changed) state.newData=true;
+        }
+        await persist({});
+      }
     }
     try {
       const locks=globalThis.navigator?.locks;
       return await (locks && saved?locks.request('courtlog-sync-2',check):check());
     } finally {busy=false;}
   }
-  return {init,playerSelection,games,game,absences,teamSelection,update,due,watch,status,photo,logo,
+  return {seasonRows,appearances,updates:()=>Object.values(overlay),init,playerSelection,games,game,absences,teamSelection,update,due,watch,status,photo,logo,
     get teams(){return meta.teams;},get players(){return players;},get through(){return delta.through;},
     get revision(){return revision;},get checked(){return state.checked||0;}};
 })();

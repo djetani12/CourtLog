@@ -388,3 +388,68 @@ test('traditional JSON fallback requires both reconciled sides and retains expli
   assert.throws(()=>U.traditional(g,data),/Unreconciled/);
   assert.ok(g.sides.every(s=>!s.total));
 });
+
+test('targeted historical repair publishes verified periods, keeps good cells on outage and conflict',async()=>{
+  const f=fixture(22209001);
+  f.schedule.game_date='2022-11-05';
+  const batch=U.schedule([f.schedule],20221101,20221106,new Set(),new Set());
+  U.sports(batch,f.team,f.player,f.roster);
+  const g=batch[f.id], original=structuredClone(g), published=[];
+  const result=await U.repair(g,{publish:async changes=>published.push(changes[g.id]),
+    json:async()=>rawRotation(g),table:async(name,year,params)=>{
+      assert.equal(name,'plays');assert.equal(year,2023);assert.equal(params.reuse,true);
+      assert.deepEqual(Object.keys(params.games),[String(g.id)]);
+      return {[g.id]:Periods.replay(g,f.events,params.rotations[g.id])};
+    }});
+  assert.equal(result.changed,true);
+  assert.deepEqual(g,original);
+  assert.equal(published.length,1);
+  const good=published[0], side=good.sides[0];
+  assert.equal(Stats.periodStats(side,side.ids[0],'1H')[1],4);
+  side.periods[0][1][3]=null;
+  const prior=structuredClone(good);
+  for (const failed of [true,false]) {
+    const outcome=await U.repair(good,{json:async()=>rawRotation(g),table:async()=>{
+      if (failed) throw Error('fixture outage');
+      const next=Periods.replay(g,f.events);
+      next.sides[0].periods[0][0][1]=0;
+      return {[g.id]:next};
+    },publish:async()=>assert.fail('should not overwrite')});
+    assert.equal(outcome.changed,false);
+    assert.match(outcome.reason,failed?/outage/:/conflict/);
+    assert.deepEqual(good,prior);
+  }
+});
+
+test('stint scoring corrections need verified clocks and explicit quarter-confined point totals',()=>{
+  const f=fixture(),g=box(f),p=g.sides[0].ids;
+  f.events.find(e=>e.person_id===p[0] && e.period===4).person_id=p[1];
+  const rows=U.gameRotations(g,rawRotation(g)).flatMap(r=>[0,1,2,3].map(i=>({...r,
+    in_time_real:i*7200,out_time_real:(i+1)*7200,pt_diff:i===3?r.pt_diff:0,
+    player_pts:r.person_id===p[0]?2:r.person_id===9000011?2+Number(i===3):0})));
+  assert.equal(Periods.replay(g,f.events),undefined);
+  const result=Periods.replay(g,f.events,rows);
+  assert.ok(result.verifiedRotation);
+  assert.equal(result.sides[0].periods[3][0][1],2);
+  assert.equal(result.sides[0].periods[3][0][6],null);
+  assert.equal(result.sides[0].periods[3][1][1],0);
+  rows[3].player_pts=null;
+  assert.equal(Periods.replay(g,f.events,rows),undefined);
+  rows[3].player_pts=2;
+  rows[3].out_time_real--;
+  assert.equal(Periods.replay(g,f.events,rows),undefined);
+});
+
+test('a newly recovered period pair may still have unknown fields',async()=>{
+  const f=fixture(),g=box(f);
+  let saved;
+  const result=await U.repair(g,{json:async()=>rawRotation(g),table:async()=>{
+    const replay=Periods.replay(g,f.events);
+    replay.sides[0].periods[0][0][14]=null;
+    replay.sides[0].periods[0][0][15]=null;
+    return {[g.id]:replay};
+  },publish:async changes=>saved=changes[g.id]});
+  assert.ok(result.changed);
+  assert.equal(saved.sides[0].periods[0][0][14],null);
+  assert.equal(saved.sides[1].periods.length,4);
+});

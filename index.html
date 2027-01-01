@@ -47,6 +47,7 @@
       <div id="suggestions" class="popup" role="listbox" hidden></div>
     </form>
     <div class="nav-actions">
+      <a id="dataLink" class="plain" href="#data"><svg class="ic"><use href="#refresh"/></svg>Data Center</a>
       <div class="menu-host">
         <button class="plain" id="history" aria-label="Search history" aria-expanded="false" aria-controls="recent">
           <svg class="ic"><use href="#clock"/></svg><span>History</span><svg class="ic tiny"><use href="#down"/></svg>
@@ -54,7 +55,7 @@
         <div class="popup" id="recent" hidden></div>
       </div>
       <span class="divider"></span>
-      <button class="plain" id="help" title="Help and data updates" aria-label="Help and data updates"><svg class="ic"><use href="#question"/></svg></button>
+      <button class="plain" id="help" title="Help" aria-label="Help"><svg class="ic"><use href="#question"/></svg></button>
     </div>
   </div>
 </header>
@@ -135,19 +136,56 @@
       <button id="toTop">Back to top<svg class="ic"><use href="#sort"/></svg></button>
     </footer>
   </div>
-</main>
-<dialog id="about">
-  <div class="dialog-head"><h2>Using CourtLog</h2><button class="plain" aria-label="Close" id="close"><svg class="ic"><use href="#x"/></svg></button></div>
+  <section id="center" hidden aria-label="Data Center">
+    <div class="center-title"><h2>Data Center</h2><span id="coverage"></span></div>
+    <div class="center-grid">
   <section id="syncPanel" aria-labelledby="updatesTitle">
-    <div class="data-head"><h3 id="updatesTitle">Data Updates</h3><span id="coverage"></span></div>
+    <div class="data-head"><h3 id="updatesTitle">Overview</h3></div>
     <p id="updateStatus" role="status"></p>
     <dl id="freshness"></dl>
     <details id="pendingGames"><summary></summary><div></div></details>
-    <div class="update-actions">
-      <button id="refreshData" class="control"><svg class="ic"><use href="#refresh"/></svg>Check for updates</button>
-      <button id="retryData" class="control">Retry missing data</button>
+    <p>Latest dates show evidence seen, not complete coverage through that day.</p>
+  </section>
+
+      <section class="actions">
+        <h3>Updates</h3>
+        <button id="refreshData" class="control"><svg class="ic"><use href="#refresh"/></svg>Check for updates</button>
+        <p>Check new games, late statistics and corrections.</p>
+        <button id="retryData" class="control">Retry missing data</button>
+        <p>Recheck unresolved browser updates. For archive gaps, retry a game below.</p>
+        <button id="scanData" class="control">Scan for missing data</button>
+        <p>Inspect the selected season locally, including saved updates. No provider requests.</p>
+        <div id="operation" role="status"></div>
+      </section>
+    </div>
+    <section id="diagnostics">
+      <h3>Missing Data</h3>
+      <form id="gapFilters">
+        <label>Season<select id="gapYear"></select></label>
+        <label>Team<select id="gapTeam"><option value="">All teams</option></select></label>
+        <label>Player<input type="search" id="gapPlayer" placeholder="Name or game ID"></label>
+        <label>From<input type="date" id="gapFrom"></label>
+        <label>Through<input type="date" id="gapTo"></label>
+        <label>Category<select id="gapType"></select></label>
+        <label>Status<select id="gapState"></select></label>
+        <button type="reset" class="plain">Reset</button>
+      </form>
+      <div id="gapCounts"></div>
+      <p id="scanStatus" role="status"></p>
+      <div id="gapList"></div>
+      <button id="moreGaps" class="control" hidden>Show more</button>
+    </section>
+    <div class="center-grid">
+      <section><h3>Update History</h3><div id="attemptLog"></div></section>
+      <section><h3>Data Sources</h3><div id="sources"></div>
+        <p>While open and online, CourtLog checks about every 15 minutes during game windows, hourly with recent gaps or every three hours otherwise. Sleeping tabs and provider delays can postpone results.</p>
+        <p>Official inactive coverage requires named evidence on both sides. A missing list never proves a player was active. Older seasons may lack entire games or statistics.</p>
+      </section>
     </div>
   </section>
+</main>
+<dialog id="about">
+  <div class="dialog-head"><h2>Using CourtLog</h2><button class="plain" aria-label="Close" id="close"><svg class="ic"><use href="#x"/></svg></button></div>
   <p>Start with a player or team. Team records include all available regular, playoff and play-in games by default. Put “with” or “without” before “vs” for your team and after it for the opponent.</p>
   <div id="examples"></div>
   <p>“vs” matches either venue and requires an opposing player to have played. Player conditions use the whole game, even in a quarter or half. Only documented absences count; missing reports can leave gaps.</p>
@@ -161,6 +199,7 @@
 <script src="updates.js"></script>
 <script src="archive.js"></script>
 <script src="game.js"></script>
+<script src="center.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

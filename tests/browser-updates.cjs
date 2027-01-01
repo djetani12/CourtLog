@@ -59,9 +59,33 @@ const idle=page=>page.waitForFunction(()=>Archive.status().attempt && !updating)
     await b.click('#game .periods button:nth-child(2)');
     assert.match(await b.innerText('.boxes'),/unavailable/);
     await a.evaluate(()=>window.phase='full');
-    await a.click('#help');
-    await a.click('#retryData');
-    await idle(a);
+    const center=await prepare(context,url+'#data/0022609001');
+    await center.waitForSelector('#gapList article');
+    await center.evaluate(()=>{
+      const repair=Updates.repair;
+      window.outage=true;
+      Updates.repair=(game,opts)=>repair(game,{...opts,json:async()=>null,
+        table:async name=>{
+          if (outage) throw Error('Target fixture outage');
+          return name==='plays'?{[game.id]:Periods.replay(game,f.events)}:[];
+        }});
+    });
+    const targetButton='[data-retry="22609001"]';
+    await center.click(targetButton);
+    await idle(center);
+    await center.waitForFunction(()=>!Center.scanning);
+    assert.match(await center.innerText('#gapList'),/Target fixture outage/);
+    assert.match(await b.innerText('.boxes'),/unavailable/);
+    await center.evaluate(()=>window.outage=false);
+    await center.click(targetButton);
+    await idle(center);
+    await center.waitForFunction(()=>!Center.scanning);
+    assert.match(await center.innerText('#gapList'),/Complete and verified/);
+    assert.match(await center.innerText('#attemptLog'),/1 improved/);
+    await center.click('#retryData');
+    await idle(center);
+    await a.waitForFunction(()=>Archive.status().periods===20261230);
+    assert.match(await center.innerText('#attemptLog'),/retry/);
     await b.waitForSelector('.boxes table[aria-label="Starters"],.boxes .game-scroll[aria-label="Starters"]');
     assert.equal(await b.innerText('#game .periods button[aria-pressed=true]'),'1Q');
     assert.match(await a.textContent('#freshness'),/Individual periodsDec 30, 2026/);
@@ -76,16 +100,18 @@ const idle=page=>page.waitForFunction(()=>Archive.status().attempt && !updating)
     });
     assert.deepEqual(await inspect(),['Test Player9000001',4,f.id,-1,9,1,1]);
     await a.evaluate(()=>window.phase='failure');
-    await a.click('#refreshData');
+    await a.evaluate(()=>update('manual'));
     await idle(a);
     assert.match(await a.textContent('#updateStatus'),/fixture outage/);
     assert.deepEqual(await inspect(),['Test Player9000001',4,f.id,-1,9,1,1]);
     await context.setOffline(true);
+    await center.close();
     await b.close();
     await a.reload();
     await a.waitForSelector('#homepage');
     assert.deepEqual(await inspect(),['Test Player9000001',4,f.id,-1,9,1,1]);
     assert.match(await a.textContent('#updateStatus'),/Offline/);
+    assert.ok(await a.evaluate(()=>Archive.status().history.some(e=>e.mode==='Game 0022609001' && e.repaired===1)));
     await context.close();
     for (const denied of [true,false]) {
       const restricted=await browser.newContext({offline:true});

@@ -15,7 +15,7 @@ a:hover{text-decoration:underline}
 .ic.tiny{width:16px;height:16px;stroke-width:2.2}
 .shell{width:min(calc(100% - var(--pad)*2),1600px);margin-inline:auto}
 .top{position:sticky;top:0;background:white;border-bottom:1px solid var(--line);z-index:20}
-.nav{height:calc(var(--nav) - 1px);display:grid;grid-template-columns:1fr min(55%,740px) 1fr;align-items:center;gap:24px}
+.nav{height:calc(var(--nav) - 1px);display:grid;grid-template-columns:minmax(max-content,1fr) minmax(0,740px) minmax(max-content,1fr);align-items:center;gap:24px}
 .brand{font-size:27px;letter-spacing:-1.35px;font-weight:835;justify-self:start;gap:7px;color:#191924}
 .brand svg{fill:var(--purple);width:48px}
 #query{position:relative;border-radius:32px;padding:5px 6px 5px 18px;height:49px;display:flex;align-items:center;gap:12px;border:1px solid #d9dbe4;background:#f9f9fc;transition:border .2s,box-shadow .2s}
@@ -440,5 +440,45 @@ dialog p{font-size:14px;line-height:1.55;color:#626778;margin:12px 0}
 #pendingGames{font-size:13px;margin:10px 0}
 #pendingGames summary{cursor:pointer;font-weight:600}
 #pendingGames>div{max-height:170px;overflow:auto}
-.update-actions{display:flex;gap:6px;flex-wrap:wrap}
-.update-actions .control{font-size:12px;padding:0 10px}
+
+/* Local diagnostics */
+#dataLink{display:inline-flex;gap:7px;align-items:center;white-space:nowrap}
+body:has(#center:not([hidden])) #dataLink,#notice summary,#center summary{color:var(--purple)}
+#center{max-width:1160px;margin:28px auto 60px;font-size:14px;line-height:1.5}
+.center-title,#gapList article{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.center-title h2{font-size:27px;letter-spacing:-1px}
+.center-title #coverage,#gapCounts button{background:#f1edff;color:#5731c4;border-radius:20px;padding:5px 12px}
+.center-grid{display:grid;grid-template-columns:1.15fr 1fr;gap:18px}
+#center section{min-width:0;padding:22px;border:1px solid var(--line);background:white;border-radius:18px;margin-top:18px}
+#center h3{font-size:18px;letter-spacing:-.5px}
+#center p,#center small,#notice details p{margin:7px 0;color:var(--muted);overflow-wrap:anywhere;font-size:13px}
+#center #freshness{font-size:13px;gap:7px}
+#center .control{color:var(--purple);border-color:#dfd8f9}
+#center #refreshData{background:var(--purple);color:white}
+#center .actions button,#moreGaps{margin-top:14px}
+#operation{font-size:13px;font-weight:550;overflow-wrap:anywhere}
+#gapFilters,#gapCounts>div{display:flex;align-items:end;flex-wrap:wrap;gap:10px;margin:14px 0}
+#gapFilters label{flex:1 1 130px;min-width:0;font-size:12px;font-weight:600;color:var(--muted)}
+#gapFilters input,#gapFilters select{display:block;width:100%;min-width:0;margin-top:4px;padding:7px;height:38px;border-radius:8px;border:1px solid #dadee6;background:#fafafe;color:var(--ink);font:400 13px Inter,Arial,sans-serif}
+#gapCounts{margin:20px 0 12px}
+#gapCounts button{font-size:12px}
+#gapCounts button:hover{background:#e5ddff}
+#gapList article,#attemptLog p+p{border-top:1px solid var(--line);padding:14px 0}
+#gapList article>div{min-width:0;overflow-wrap:anywhere}
+#gapList a{font-weight:600;color:var(--ink)}
+#gapList details,#notice details{margin:6px 0}
+#notice summary,#center summary{cursor:pointer;font-weight:550}
+#notice details[open]{max-height:230px;overflow:auto}
+#attemptLog{max-height:400px;overflow:auto}
+@media(max-width:800px){
+  .center-grid{grid-template-columns:1fr;gap:0}
+  #center section{padding:16px}
+  #gapList article{align-items:start;flex-direction:column}
+}
+@media(max-width:480px){
+  #dataLink .ic,#history span{display:none}
+  .nav-actions{gap:10px}
+  #dataLink{font-size:13px}
+  #center #freshness{font-size:12px}
+}
+#diagnostics{scroll-margin-top:calc(var(--nav) + 16px)}
