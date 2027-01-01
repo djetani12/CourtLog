@@ -52,6 +52,39 @@ const id=22600476, pid=1642865;
       assert.deepEqual(checks[3][1],['22-11','17-17']);
     };
     await verifyDecember(page);
+    const recent=async tab=>tab.evaluate(async()=>{
+      const games=[];
+      for (let id=22600471;id<=22600485;id++) {
+        const g=await Archive.game(id);
+        if (!g) continue;
+        const rows=g.sides.flatMap(s=>s.periods?.flat()||[]).filter(Boolean);
+        games.push({id,teams:g.sides.map(s=>Archive.teams[s.team][0]),score:g.sides.map(s=>s.pts),
+          players:g.sides.map(s=>s.ids.length),boxes:g.sides.every(s=>s.complete),rotation:g.rotation,
+          inactive:g.sides.map(s=>Object.values(s.out).filter(x=>x==='Inactive').length),
+          gaps:Updates.missing(g),unknown:rows.length?rows.filter(r=>r[16]==null).length:null,
+          sums:g.sides.every((s,h)=>s.periods?.every((q,i)=>q.filter(Boolean).reduce((n,r)=>n+r[16],0)===
+            5*(g.lines[h][i]-g.lines[1-h][i])) && s.full.every((r,j)=>
+              s.periods.reduce((n,q)=>n+(q[j]?.[16]??0),0)===r[16]))});
+      }
+      return games;
+    });
+    const initial=await recent(page);
+    console.table(initial.map(g=>[g.id,g.teams.join('@'),g.score.join('-'),g.players.join('+'),g.boxes,
+      g.rotation,g.inactive.join('+'),g.unknown,g.gaps.join(', ')]));
+    console.log('Latest seen',await page.evaluate(()=>Archive.status().coverage));
+    for (let id=22600471;id<=22600476;id++) {
+      const g=initial.find(x=>x.id===id);
+      assert.ok(g?.boxes && g.sums && !g.unknown && g.inactive.every(n=>n>0) && !g.gaps.length,JSON.stringify(g));
+    }
+    const nextDay=await fetch('https://site.web.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=20261231',
+      {signal:AbortSignal.timeout(15000)}).then(r=>r.json());
+    const aliases={SA:'SAS',NO:'NOP',NY:'NYK',PHO:'PHX'};
+    for (const event of nextDay.events.filter(e=>e.status.type.completed)) {
+      const pair=['away','home'].map(side=>event.competitions[0].competitors.find(t=>t.homeAway===side));
+      const teams=pair.map(t=>aliases[t.team.abbreviation]||t.team.abbreviation);
+      const game=initial.find(x=>x.id>22600476 && x.teams.join()===teams.join());
+      assert.deepEqual(game?.score,pair.map(t=>Number(t.score)),teams.join('@'));
+    }
     const summary=()=>page.evaluate(async ({id,pid})=>{
       const g=await Archive.game(id);
       const logs=[];
@@ -104,6 +137,7 @@ const id=22600476, pid=1642865;
     await page.waitForFunction(()=>!updating,null,{timeout:180000});
     assert.deepEqual(await summary(),result);
     await context.setOffline(true);
+    assert.deepEqual(result.logs.map(([,r])=>r[0][21]),[9,5,1]);
     const old=await page.evaluate(()=>localStorage.getItem('courtlog-searches'));
     await context.close();
     context=await launch();
@@ -112,6 +146,15 @@ const id=22600476, pid=1642865;
     await reopened.reload();
     await reopened.waitForSelector('.game-score');
     await verifyDecember(reopened);
+    assert.deepEqual(await reopened.evaluate(async({id,pid})=>{
+      const g=await Archive.game(id);
+      const out=Number(Object.keys(g.sides[0].out).find(p=>g.sides[0].out[p]==='Inactive'));
+      const q={n:50,type:'all',conditions:[{kind:'without',side:'opponent',id:out}],mode:'confirmed'};
+      const player=await Archive.playerSelection({...q,id:pid,period:'2Q'});
+      const team=await Archive.teamSelection({...q,subject:7});
+      return [player.selected.find(r=>r[1]===id)?.[21],team.selected.some(r=>r[1]===id)];
+    },{id,pid}),[3,true]);
+    assert.deepEqual(await recent(reopened),initial);
     assert.deepEqual(await reopened.locator('.game-score small').allTextContents(),['22-11','17-17']);
     assert.equal(await reopened.evaluate(()=>localStorage.getItem('courtlog-searches')),old);
     assert.equal(await reopened.locator('.performers b').count(),4);
@@ -129,6 +172,15 @@ const id=22600476, pid=1642865;
       assert.equal(await match.count(),1);
       if (i<3) assert.equal(await match.locator('td').nth(8).innerText(),String(result.logs[i][1][0][6]));
       else assert.ok((await reopened.innerText('#player')).includes(result.teams[i-3][0]));
+      if (i===1 || i===2) {
+        const [csv]=await Promise.all([reopened.waitForEvent('download'),reopened.click('#export')]);
+        const lines=require('node:fs').readFileSync(await csv.path(),'utf8').trim().split(/\r?\n/);
+        assert.ok(lines.find(x=>x.includes('12/30/2026')).endsWith(i===1?'"+5"':'"+1"'));
+        const margins=lines.slice(1,-2).map(x=>x.split('"').at(-2)).filter(x=>x!=='—').map(Number);
+        const sum=margins.reduce((a,b)=>a+b,0);
+        assert.equal(Number(lines.at(-1).split('"').at(-2)),sum);
+        assert.ok(Math.abs(Number(lines.at(-2).split('"').at(-2))-sum/margins.length)<=0.051);
+      }
       console.log(query,await match.innerText());
     }
     console.log('Verified live final, scoring, reciprocal rows, repeat sync and all five UI searches after offline browser restart');

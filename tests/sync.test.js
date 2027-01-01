@@ -258,3 +258,133 @@ test('verified rotations upgrade event margins and survive a stale retry',()=>{
   U.applyPeriods(g,stale);
   assert.deepEqual(g.sides[0].periods,official.sides[0].periods);
 });
+
+function rawRotation(g) {
+  return {parameters:{GameID:g.id},resultSets:g.sides.map((s,h)=>({
+    name:h?'HomeTeam':'AwayTeam',headers:['GAME_ID','TEAM_ID','PERSON_ID','IN_TIME_REAL','OUT_TIME_REAL','PT_DIFF'],
+    rowSet:s.ids.map(p=>[g.id,1610612737+s.team,p,0,28800,h?1:-1])
+  }))};
+}
+function rawSummary(g) {
+  const sides=g.sides.map((s,h)=>({teamId:1610612737+s.team,score:s.pts,
+    periods:[2,2,2,2+h].map((score,i)=>({period:i+1,score})),
+    inactives:[{personId:9000100+h,firstName:'Inactive',familyName:'Reserve'}]}));
+  return {boxScoreSummary:{gameId:g.id,gameStatus:3,gameCode:g.date+'/ATLBOS',awayTeam:sides[0],homeTeam:sides[1]}};
+}
+
+test('NYK–UTA pattern: isolate a single bad margin, require continuous clocks and reject multiple conflicts',()=>{
+  const f=fixture(),g=box(f), raw=rawRotation(g);
+  raw.resultSets[1].rowSet[0][5]=-1;
+  const rows=U.gameRotations(g,raw);
+  const replay=Periods.replay(g,f.events,rows);
+  assert.equal(replay.rotation,'balanced');
+  assert.deepEqual(replay.sides[1].periods.map(q=>q[0][16]),[0,0,0,1]);
+  const broken=structuredClone(rows);
+  broken[0].out_time_real=28799;
+  assert.equal(Periods.replay(g,f.events,broken).verifiedRotation,false);
+  rows[0].pt_diff=1;
+  assert.equal(Periods.replay(g,f.events,rows).verifiedRotation,false);
+  raw.resultSets[1].rowSet[0][1]--;
+  assert.throws(()=>U.gameRotations(g,raw),/Invalid rotation/);
+});
+
+test('scoring-clock swaps: recover unique margins but leave two feasible quarters unknown',()=>{
+  const f=fixture(),g=box(f),s=g.sides[0],bench=9000999;
+  s.ids.push(bench);
+  g.names[bench]='Test Substitute';
+  s.full.push(Array(17).fill(0));
+  for (const q of [1,2]) {
+    const i=f.events.findIndex(e=>e.period===q && e.is_field_goal);
+    f.events[i+1].seconds_remaining=100;
+    f.events.splice(i,0,{period:q,seconds_remaining:200,game_id:g.id,person_id:s.ids[1],
+      is_substitution:true,description:'SUB: Substitute FOR Player'});
+    s.full.at(-1)[0]+=200;
+    s.full[1][0]-=200;
+  }
+  s.full.at(-1)[16]=-4;
+  s.full[1][16]=3;
+  const exact=Periods.replay(g,f.events).sides[0];
+  assert.deepEqual(exact.periods.map(q=>q[1][16]),[2,2,0,-1]);
+  assert.equal(Stats.periodStats({...s,...exact},bench,'1H')[16],-4);
+  s.full.at(-1)[16]=-2;
+  s.full[1][16]=1;
+  const uncertain=Periods.replay(g,f.events).sides[0];
+  assert.deepEqual(uncertain.periods.map(q=>q[1][16]),[null,null,0,-1]);
+  assert.equal(Stats.periodStats({...s,...uncertain},bench,'1H')[16],null);
+});
+
+test('summary requires matching final, both affirmative lists and no participating inactive',()=>{
+  const f=fixture(),g=box({...f,roster:[]}),x=rawSummary(g);
+  x.boxScoreSummary.homeTeam.inactives=[];
+  U.summary(g,x);
+  assert.ok(U.missing(g).includes('inactive reports'));
+  assert.equal(g.sides[0].out[9000100],'Inactive');
+  x.boxScoreSummary.homeTeam.inactives=[{personId:g.sides[1].ids[0],familyName:'Player'}];
+  assert.throws(()=>U.summary(g,x),/Conflicting inactive/);
+  x.boxScoreSummary.awayTeam.score++;
+  assert.throws(()=>U.summary(g,x),/Conflicting game/);
+  U.summary(g,rawSummary(g));
+  assert.ok(!U.missing(g).includes('inactive reports'));
+  const corrected=box(f);
+  corrected.sides[0].ids[0]=9000100;
+  assert.equal(U.merge(g,corrected).sides[0].out[9000100],undefined);
+});
+
+test('after-midnight web scoreboard requires scheduled sides, Eastern date, completed status and winner',()=>{
+  const f=fixture(),g=box({...f,schedule:{...f.schedule,home_wl:null}}), batch={[g.id]:g};
+  const competitors=[{id:'2',homeAway:'home',score:'9',winner:true},{id:'1',homeAway:'away',score:'8',winner:false}];
+  const e={date:'2026-12-31T02:00Z',competitions:[{competitors}],status:{type:{state:'in',completed:false}}};
+  U.scoreboard(batch,g.date,[e]);
+  assert.equal(U.category(g),'Last reported in progress');
+  e.status.type={state:'post',completed:true};
+  competitors[0].winner=false;
+  U.scoreboard(batch,g.date,[e]);
+  assert.ok(g.partial);
+  competitors[0].winner=true;
+  U.scoreboard(batch,20261231,[e]);
+  assert.ok(g.partial);
+  U.scoreboard(batch,g.date,[e]);
+  assert.equal(g.partial,false);
+  assert.deepEqual(g.sides.map(s=>s.pts),[8,9]);
+  assert.ok(g.sides.every(s=>!s.total));
+});
+
+test('automatic supplemental retry upgrades cached periods without another season event read',async()=>{
+  const f=fixture(),g=box(f),h=harness([{...f,roster:[]}]);
+  const calls=[];
+  let ready=false;
+  const json=async name=>{
+    calls.push(name);
+    return ready?(name==='gamerotation'?rawRotation(g):rawSummary(g)):null;
+  };
+  await h.refresh({json});
+  h.games[g.id].sides[0].periods[0][0][16]=null;
+  const before=calls.length;
+  ready=true;
+  await h.refresh({mode:'auto',now:now+15*60000,json});
+  assert.equal(calls.length,before);
+  const {state}=await h.refresh({mode:'auto',now:now+30*60000,json});
+  assert.equal(h.calls.filter(([key])=>key==='plays').length,1);
+  assert.equal(h.games[g.id].verifiedRotation,true);
+  assert.deepEqual(U.missing(h.games[g.id]),[]);
+  assert.deepEqual(state.coverage,{roster:g.date,rotations:g.date});
+  const saved=structuredClone(h.games);
+  await h.refresh({json:async()=>null});
+  assert.deepEqual(h.games,saved);
+});
+
+test('traditional JSON fallback requires both reconciled sides and retains explicit DNP only',()=>{
+  const f=fixture(),g=box({...f,team:[],player:[],roster:[]});
+  const camel=row=>Object.fromEntries(Object.entries(row).map(([k,v])=>[k.replace(/_(.)/g,(_,c)=>c.toUpperCase()),v]));
+  const sides=f.team.map(t=>({teamId:t.team_id,statistics:camel(t),
+    players:f.player.filter(r=>r.team_id===t.team_id).map(r=>({...camel(r),statistics:camel(r)}))}));
+  sides[0].players.push({personId:9000123,firstName:'Test',familyName:'Reserve',comment:'DNP - Coach',statistics:{}});
+  const data={boxScoreTraditional:{gameId:g.id,awayTeam:sides[0],homeTeam:sides[1]}};
+  const verified=U.traditional(g,data);
+  assert.ok(verified.sides.every(s=>s.complete));
+  assert.equal(verified.sides[0].out[9000123],'DNP - Coach');
+  assert.ok(U.missing(verified).includes('inactive reports'));
+  sides[1].players.pop();
+  assert.throws(()=>U.traditional(g,data),/Unreconciled/);
+  assert.ok(g.sides.every(s=>!s.total));
+});

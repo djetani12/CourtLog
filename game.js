@@ -117,6 +117,7 @@ const GamePage = (() => {
     let body='';
     if (!s.complete) body+=note('Participant coverage is incomplete or unverified. Some stats may be missing.');
     if (rows?.length) {
+      if (q && g.rotation==='balanced') body+=note('A conflicting stint report was reconciled using verified team margins and full-game plus/minus.');
       if (q && rows.some(r=>r?.includes(null))) body+=note('Some period stats could not be reconciled with the final box and are shown as —.');
       const ids=s.ids.slice().sort((a,b)=>s.full[s.ids.indexOf(b)][0]-s.full[s.ids.indexOf(a)][0]);
       body+=starters.size?group('Starters',ids.filter(id=>starters.has(id)))+group('Bench',ids.filter(id=>!starters.has(id))):

@@ -21,7 +21,7 @@ flowchart TD
   UI <--> History[localStorage history]
   UI --> Game[GamePage]
   UI --> CSV[CSV download]
-  Feed[Moore CSV ranges + SportsDataverse Parquet] --> Updates
+  Feed[Moore CSV + SportsDataverse Parquet and JSON + ESPN scoreboard] --> Updates
   Updates --> Worker[Local Parquet worker + period replay]
   Worker --> Updates
   Updates --> Archive
@@ -31,7 +31,7 @@ flowchart TD
 
 | Layer | Components | Internet |
 |---|---|---|
-| Runtime | HTML, CSS, plain JavaScript, DOM, promises, Fetch, Blob/object URLs, Base64, gzip DecompressionStream, browser storage | No for local logs; optional for Kaggle and SportsDataverse updates, missing NBA photos and external links |
+| Runtime | HTML, CSS, plain JavaScript, DOM, promises, Fetch, Blob/object URLs, Base64, gzip DecompressionStream, browser storage | No for local logs; optional for Kaggle, SportsDataverse and ESPN updates, missing NBA photos and external links |
 | Distribution | Python 3.10+ standard library for packaging or loopback http.server | No after checkout |
 | Data preparation | Python CSV, JSON, gzip, Base64 and other standard modules; curl for season downloads; DuckDB for first Parquet extraction | Providers needed for new inputs, not cached processing |
 | Verification | Node.js 20+ built-in tests; Playwright and Chromium for browser flows | Installation may need network, snapshot tests do not need live providers |
@@ -68,7 +68,7 @@ flowchart TD
 
 ## Incremental data flow
 
-The publisher passes whole games to Archive. It rebuilds small in-memory player, team, availability and identity indexes from those games, never appending to old query results. An overlay ID supersedes the matching bundled rows, including old participation and play-in evidence. Otherwise selection reads the unchanged historical shards. The recent comparison keys avoid hydrating unchanged recent games from all player chunks. When a corrected full box disagrees with its splits, stale splits are withheld pending replay. Read the [provider and retry rules](DATA_GUIDE.md#automatic-reconciliation).
+The updater joins current ESPN results to scheduled NBA identities, then reconciles Moore and SportsDataverse boxes. Small game-specific summary and rotation reads fill holes in season tables. The worker replays plays; the same period verifier can upgrade saved boxes directly on the main thread. The publisher passes whole games to Archive. It rebuilds small in-memory player, team, availability and identity indexes from those games, never appending to old query results. An overlay ID supersedes the matching bundled rows, including old participation and play-in evidence. Otherwise selection reads the unchanged historical shards. The recent comparison keys avoid hydrating unchanged recent games from all player chunks. When a corrected full box disagrees with its splits, stale splits are withheld pending replay. Read the [provider and retry rules](DATA_GUIDE.md#automatic-reconciliation).
 
 ## Two paths to the same bytes
 

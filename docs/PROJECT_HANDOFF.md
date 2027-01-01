@@ -15,6 +15,7 @@ CourtLog is a personal NBA research tool for asking repeated game-log questions 
 | 5. Player splits | Full Game, 1Q–4Q, 1H–2H controls, averages, totals, advanced conditions on both sides, explicit type overrides, saved selections and split CSV |
 | 6. Automatic updates | Browser-only Moore and SportsDataverse checks; one IndexedDB game overlay for all views. See [coverage, recovery and limitations](DATA_GUIDE.md#automatic-reconciliation). |
 | 6.1. Update reliability | Verified opening substitutions, initial-aware aliases, field-level retry, regular-season scoreboard records and separate counts for incomplete finals and unconfirmed games. |
+| 6.2. Supplementary updates | Per-game NBA JSON, ESPN web final checks, exact clock and stint reconciliation, rotation and inactive coverage dates. |
 
 ### Dated checks, not live guarantees
 

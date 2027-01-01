@@ -62,6 +62,7 @@ const Updates=(()=>{
     const played=new Set(g.sides.flatMap(s=>s.ids));
     for (const s of g.sides) {
       for (const p of played) delete s.out[p];
+      if (s.inactive && !Object.values(s.out).includes('Inactive')) delete s.inactive;
       if (s.starts.length!==5 || s.starts.some(p=>!s.ids.includes(p))) s.starts=[];
       s.complete=Number(!!s.total && s.ids.length>=5 && !s.ambiguous &&
         Math.abs(s.full.reduce((n,r)=>n+r[0],0)-s.minutes)<=s.ids.length &&
@@ -220,6 +221,7 @@ const Updates=(()=>{
     result.sides=g.sides.map((next,h)=>{
       const prev=old.sides[h];
       const s={...prev,...next,out:{...prev.out,...next.out}};
+      for (const [p,status] of Object.entries(prev.out)) if (status==='Inactive') s.out[p]=status;
       if (prev.extra && next.extra) s.extra=next.extra.map((v,i)=>v??prev.extra[i]);
       if (!ready && had) {
         Object.assign(s,{ids:prev.ids,full:prev.full,starts:prev.starts,complete:1});
@@ -234,6 +236,7 @@ const Updates=(()=>{
       }
       if (!s.starts.length && prev.starts.every(p=>s.ids.includes(p))) s.starts=prev.starts;
       if (s.complete) delete s.ambiguous;
+      if (prev.inactive) s.inactive=true;
       if (s.record && old.sides.some((side,i)=>side.pts!==result.sides[i].pts)) delete s.record;
       if (prev.periods && !next.periods) {
         if (s.ids.length===prev.ids.length && s.ids.every((p,i)=>same(s.full[i],prev.full[prev.ids.indexOf(p)])) &&
@@ -247,7 +250,10 @@ const Updates=(()=>{
     if (result.sides.some(s=>!s.periods)) {
       for (const s of result.sides) delete s.periods;
       delete result.verifiedRotation;
+      delete result.rotation;
+      for (const s of result.sides) delete s.exact;
     }
+    if (!result.partial) delete result.live;
     return verify(result);
   }
 
@@ -323,6 +329,7 @@ const Updates=(()=>{
       if (!Number.isSafeInteger(p) || p<=0) continue;
       const name=[r.first_name,r.family_name??r.last_name].join(' ').trim();
       if (kind==='inactive') {
+        if (g.sides.some(x=>x.ids.includes(p))) continue;
         s.out[p]='Inactive';
         g.names[p]=name;
         s.inactive=true;
@@ -361,19 +368,24 @@ const Updates=(()=>{
         for (const [i,value] of row.entries()) {
           // Verified stint margins supersede event attribution at the
           // same clock tick. Keep the pair intact on a later stale retry.
-          if ((i===0 || i===16) && g.verifiedRotation && !result.verifiedRotation) incoming[i]=value;
+          if (i===16 && s.exact && !result.sides[h].exact && !result.verifiedRotation) incoming[i]=value;
+          else if (i===16 && !g.verifiedRotation && result.sides[h].exact && !s.exact) continue;
+          else if ((i===0 || i===16) && g.verifiedRotation && !result.verifiedRotation) incoming[i]=value;
           else if (incoming[i]==null) incoming[i]=value;
           else if (value!=null && value!==incoming[i] && !(result.verifiedRotation && (i===0 || i===16))) return;
         }
       }
     }
     delete g.periodReason;
-    if (result.verifiedRotation) g.verifiedRotation=true;
+    if (result.verifiedRotation) {
+      g.verifiedRotation=true;
+      g.rotation=result.rotation;
+    }
     g.lines=result.lines;
     result.sides.forEach((s,h)=>Object.assign(g.sides[h],s));
   }
   function category(g) {
-    if (g.partial) return 'Awaiting provider confirmation';
+    if (g.partial) return g.live?'Last reported in progress':'Awaiting provider confirmation';
     return g.sides.every(s=>s.total && s.complete)?'Partial supplementary statistics':'Missing essential statistics';
   }
   function missing(g) {
@@ -398,6 +410,97 @@ const Updates=(()=>{
   const files={schedule:'schedules/parquet/nba_schedule',team:'team_boxscores/parquet/team_boxscores',
     player:'player_boxscores/parquet/player_boxscores',roster:'game_rosters/parquet/game_rosters',
     plays:'pbp/parquet/nba_play_by_play',rotations:'game_rotations/parquet/game_rotations'};
+  // ESPN's web scoreboard uses ESPN team IDs, not NBA IDs. It can confirm
+  // a scheduled game, never create an identity or a team-stat row.
+  function scoreboard(batch,date,events) {
+    for (const e of events) {
+      const c=e.competitions?.[0], status=e.status?.type;
+      if (!c || !Number.isFinite(Date.parse(e.date)) || eastern(Date.parse(e.date)).date!==date) continue;
+      const pair=['away','home'].map(side=>c.competitors.find(t=>t.homeAway===side));
+      const matches=Object.values(batch).filter(g=>g.date===date && g.partial &&
+        pair.every((t,h)=>t && espnIds[t.id]===g.sides[h].team));
+      if (matches.length!==1) continue;
+      const [g]=matches;
+      if (!status?.completed) {
+        g.live=status?.state==='in';
+        continue;
+      }
+      const scores=pair.map(t=>num(t.score));
+      if (status.completed!==true || status.state!=='post' || !pair.every((t,h)=>t.winner===(scores[h]>scores[1-h])) ||
+          !final(g,scores,g.sides[Number(scores[1]>scores[0])].team)) continue;
+      const lines=pair.map(t=>t.linescores?.map((q,i)=>q.period===i+1?q.value:null)??[]);
+      if (Periods.linesOK(g.sides,lines)) g.lines=lines;
+    }
+  }
+
+  async function publicJSON(endpoint,key,revision='main') {
+    const url=endpoint==='revision'?'https://api.github.com/repos/sportsdataverse/hoopR-nba-stats-raw/git/ref/heads/main':
+      endpoint==='scoreboard'?
+      'https://site.web.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates='+key:
+      raw+'hoopR-nba-stats-raw/'+revision+'/nba_stats/json/'+endpoint+'/'+season(key.date)+'/'+String(key.id).padStart(10,'0')+'.json';
+    const res=await fetch(url,{...options(),signal:AbortSignal.timeout(10000)});
+    if (res.status===404) return null; // not yet committed upstream
+    if (!res.ok || Number(res.headers.get('Content-Length'))>2000000) throw Error('HTTP '+res.status);
+    const body=await res.text();
+    if (body.length>2000000) throw Error('Unexpected game size');
+    return JSON.parse(body);
+  }
+
+  function gameRotations(g,data) {
+    if (Number(data.parameters?.GameID)!==g.id || data.resultSets?.length!==2) throw Error('Rotation identity mismatch');
+    return ['AwayTeam','HomeTeam'].flatMap((name,h)=>{
+      const set=data.resultSets.find(x=>x.name===name);
+      if (!set?.rowSet?.length) throw Error('Incomplete rotation');
+      const keys=['GAME_ID','TEAM_ID','PERSON_ID','IN_TIME_REAL','OUT_TIME_REAL','PT_DIFF'];
+      return set.rowSet.map(row=>{
+        const r=Object.fromEntries(keys.map(k=>[k.toLowerCase(),row[set.headers.indexOf(k)]]));
+        if (Number(r.game_id)!==g.id || team(r.team_id)!==g.sides[h].team ||
+            keys.some(k=>r[k.toLowerCase()]==null)) throw Error('Invalid rotation row');
+        return {...r,rotation_complete:true};
+      });
+    });
+  }
+
+  function summary(g,data) {
+    const x=data.boxScoreSummary, pair=[x?.awayTeam,x?.homeTeam];
+    if (g.partial || x?.gameStatus!==3 || Number(x.gameId)!==g.id || x.gameCode?.split('/')[0]!==String(g.date) ||
+        !pair.every((t,h)=>team(t?.teamId)===g.sides[h].team && t.score===g.sides[h].pts))
+      throw Error('Conflicting game summary');
+    const lines=pair.map(t=>t.periods.map((q,i)=>q.period===i+1?q.score:null));
+    if (!Periods.linesOK(g.sides,lines) || g.lines && !same(g.lines,lines)) throw Error('Conflicting period scores');
+    const rows=[], seen=new Set(g.sides.flatMap(s=>s.ids));
+    for (const t of pair) for (const p of t.inactives??[]) {
+      if (!Number.isSafeInteger(p.personId) || p.personId<=0 || seen.has(p.personId) || !p.familyName)
+        throw Error('Conflicting inactive report');
+      seen.add(p.personId);
+      rows.push({game_id:g.id,team_id:t.teamId,player_id:p.personId,first_name:p.firstName,
+        last_name:p.familyName,jersey_num:p.jerseyNum});
+    }
+    g.lines??=lines;
+    sports({[g.id]:g},[],[],rows);
+  }
+
+  function traditional(g,data) {
+    const x=data.boxScoreTraditional, teams=[], players=[];
+    if (g.partial || Number(x?.gameId)!==g.id) throw Error('Box identity mismatch');
+    for (const [h,t] of [x.awayTeam,x.homeTeam].entries()) {
+      if (team(t.teamId)!==g.sides[h].team || t.statistics.points!==g.sides[h].pts) throw Error('Box score mismatch');
+      function row(stats) {
+        const r={game_id:g.id,team_id:t.teamId,side:h?'home':'away',minutes:stats.minutes};
+        for (const k of statKeys) r[k]=stats[k.replace(/_(.)/g,(_,c)=>c.toUpperCase())];
+        return r;
+      }
+      teams.push(row(t.statistics));
+      for (const p of t.players) players.push({...row(p.statistics),person_id:p.personId,position:p.position,
+        first_name:p.firstName,family_name:p.familyName,comment:p.comment,jersey_num:p.jerseyNum});
+    }
+    const box=blank(g.id,g.date,...g.sides.map(s=>s.team));
+    final(box,g.sides.map(s=>s.pts),g.sides[Number(g.sides[1].pts>g.sides[0].pts)].team);
+    sports({[g.id]:box},teams,players,[]);
+    if (!box.sides.every(s=>s.complete)) throw Error('Unreconciled game box');
+    return merge(g,box);
+  }
+
   async function parquet(name,year,params={}) {
     const path=name==='tv'?'hoopR-nba-data/main/nba/schedules/parquet/nba_schedule':
       'hoopR-nba-stats-data/main/nba_stats/'+files[name];
@@ -431,11 +534,12 @@ const Updates=(()=>{
 
   // The watermark is a completed discovery pass, not the newest appearance.
   // Always revisit the last week, plus unresolved IDs in older season files.
-  async function refresh({games,state,through,baseGame,hashes,publish,mode='auto',now=Date.now(),table=parquet,download=csv}) {
+  async function refresh({games,state,through,baseGame,hashes,publish,mode='auto',now=Date.now(),table=parquet,download=csv,json=table===parquet?publicJSON:null}) {
     const {date:today}=eastern(now), recent=shift(today,-7);
     const from=Math.min(state.scanned||through,recent);
     const manual=mode!=='auto';
     const sweep=manual || !state.sweep || now-state.sweep>=24*60*minute;
+    const previouslyComplete=new Set(Object.values(games).filter(g=>g.sides.every(s=>s.complete)).map(g=>g.id));
     const pending=new Set(Object.values(games).filter(g=>(g.date>=recent || sweep) && missing(g).length).map(g=>g.id));
     const years=new Set(), days=new Set(), errors=[];
     for (let y=season(today);y>=season(from);y--) years.add(y);
@@ -444,6 +548,8 @@ const Updates=(()=>{
       try {return await task();}
       catch (e) {errors.push(label+': '+e.message);return fallback;}
     }
+    const absent=Object.fromEntries(Object.entries(state.absent||{}).filter(([,v])=>now-v.time<180*minute));
+    const coverage={...state.coverage}, supplement={...state.supplement};
     const due=manual || !state.detail || now-state.detail>=3*60*minute;
     // A cheap final list gates the larger ranges between correction sweeps.
     let start=from;
@@ -494,6 +600,12 @@ const Updates=(()=>{
       if (!scheduled) scheduleOK=false;
       const batch=scheduled||{};
       const selected=Object.values(fresh).filter(g=>season(g.date)===year && (g.date>=from || pending.has(g.id)) && g.date<=today);
+      if (json) for (const date of [shift(today,-1),today]) {
+        if (!Object.values(batch).some(g=>g.date===date && g.partial && (!fresh[g.id] || fresh[g.id].partial) &&
+            (!games[g.id] || games[g.id].partial))) continue;
+        const board=await request('Scoreboard '+date,()=>json('scoreboard',date));
+        if (board) await attempt('Scoreboard '+date,()=>scoreboard(batch,date,board.events));
+      }
       const needBoxes=Object.values(batch).some(g=>!g.partial && !fresh[g.id]?.sides.every(s=>s.complete) &&
         (g.date>through && !games[g.id]?.sides.every(s=>s.complete) || due));
       const enrich=details || needBoxes;
@@ -539,23 +651,88 @@ const Updates=(()=>{
       }
       await flush(); // Finals and full boxes need not wait for event data.
       if (!Object.keys(work).length) continue;
-      const eligible=Object.values(work).filter(g=>g.sides.every(s=>s.complete) &&
-        (g.date>=recent || manual || g.sides.some(s=>!s.periods || s.periods.some(q=>q.some(r=>r?.includes(null))))));
-      const needsPlays=eligible.some(g=>!g.sides.every(s=>s.periods));
-      const checkPlays=eligible.length && (manual || !deep[year] || now-deep[year]>=(needsPlays?60:360)*minute ||
-        eligible.some(g=>!g.sides[0].periods && !pending.has(g.id)));
-      if (!enrich && !checkPlays) continue;
       const extras=structuredClone(work);
-      const [roster,tv]=await Promise.all([read('roster'),read('tv')]);
-      if (roster) await attempt('Inactive reports',()=>sports(extras,[],[],roster));
-      if (tv) await attempt('Broadcast',()=>broadcast(extras,tv));
-      if (checkPlays) {
-        const targets=Object.fromEntries(eligible.map(g=>[g.id,extras[g.id]]));
-        const rotations={};
-        for (const r of await read('rotations')||[]) {
-          const id=Number(r.game_id);
-          if (targets[id]) (rotations[id]??=[]).push(r);
+      const recentGames=Object.values(extras).filter(g=>g.date>=recent).sort((a,b)=>b.date-a.date);
+      const probe=manual || !supplement[year] || now-supplement[year]>=30*minute ||
+        recentGames.some(g=>!previouslyComplete.has(g.id) && g.sides.every(s=>s.complete));
+      const gaps=recentGames.some(g=>!g.verifiedRotation || g.sides.some(s=>!s.inactive));
+      const small=enrich || probe && gaps;
+      const rotations={};
+      if (small) {
+        const [roster,stints]=await Promise.all([read('roster'),read('rotations')]);
+        const dateById=new Map((rows||[]).map(r=>[Number(r.game_id),dateOf(r.game_date)]));
+        for (const [key,data] of [['roster',roster],['rotations',stints]]) for (const r of data||[]) {
+          const date=dateById.get(Number(r.game_id));
+          if (date && date<=today) coverage[key]=Math.max(coverage[key]||0,date);
         }
+        if (roster) await attempt('Inactive reports',()=>sports(extras,[],[],roster));
+        for (const r of stints||[]) {
+          const id=Number(r.game_id);
+          if (extras[id]) (rotations[id]??=[]).push(r);
+        }
+        if (enrich) {
+          const tv=await read('tv');
+          if (tv) await attempt('Broadcast',()=>broadcast(extras,tv));
+        }
+        supplement[year]=now;
+      }
+      // The upstream JSON repo changes independently of the season mirror.
+      // Pin a batch to one revision. Remember 404s only for that revision;
+      // a failed or rate-limited ref lookup must never disable direct reads.
+      let revision, failures=0;
+      if (json && probe && gaps && json===publicJSON) {
+        try {
+          const ref=await publicJSON('revision');
+          if (/^[0-9a-f]{40}$/.test(ref?.object?.sha)) revision=ref.object.sha;
+        } catch { /* main remains available without the GitHub API */ }
+      }
+      async function load(endpoint,g,apply) {
+        const key=endpoint+' '+g.id;
+        if (failures>=3 || !manual && revision && absent[key]?.revision===revision) return;
+        const data=await request(key,async()=>{
+          const value=await json(endpoint,g,revision);
+          if (!value && revision) absent[key]={revision,time:now};
+          else delete absent[key];
+          return value;
+        });
+        if (retries[key]?.after>now && retries[key]!==state.retries?.[key]) failures++;
+        if (data) return attempt(key,()=>apply(data));
+      }
+      async function pairs(list,task) {
+        for (let i=0;i<list.length;i+=2) await Promise.all(list.slice(i,i+2).map(task));
+      }
+      if (json && probe) await pairs(recentGames.filter(g=>g.sides.some(s=>!s.inactive || !s.complete)).slice(0,24),async g=>{
+        if (!g.sides.every(s=>s.inactive)) await load('boxscoresummaryv3',g,data=>summary(g,data));
+        if (!g.sides.every(s=>s.complete))
+          extras[g.id]=await load('boxscoretraditionalv3',g,data=>traditional(g,data)) || g;
+      });
+      const eligible=Object.values(extras).filter(g=>g.sides.every(s=>s.complete) &&
+        (g.date>=recent || manual || g.sides.some(s=>!s.periods || s.periods.some(q=>q.some(r=>r?.includes(null))))));
+      if (json && probe) {
+        const holes=eligible.filter(g=>g.date>=recent && !g.verifiedRotation && !rotations[g.id])
+          .sort((a,b)=>Number(!a.sides[0].periods)-Number(!b.sides[0].periods) || b.date-a.date);
+        await pairs(holes.slice(0,24),async g=>{
+          rotations[g.id]=await load('gamerotation',g,data=>gameRotations(g,data));
+        });
+      }
+      for (const g of eligible) {
+        const rows=rotations[g.id];
+        if (!g.verifiedRotation && rows?.length && g.sides[0].periods) {
+          const result=Periods.upgrade(g,rows);
+          if (result) {
+            g.verifiedRotation=true;
+            g.rotation=result;
+            delete g.periodReason;
+          } else g.periodReason='Rotation conflicts with verified clocks or margins';
+        }
+      }
+      // Persist new availability and rotation upgrades even if event decoding stalls.
+      for (const g of Object.values(extras)) if (!same(g,games[g.id])) stage(structuredClone(g));
+      await flush();
+      const targets=Object.fromEntries(eligible.filter(g=>manual || !deep[year] || now-deep[year]>=360*minute ||
+        !g.sides[0].periods && (now-deep[year]>=60*minute || !previouslyComplete.has(g.id) || rotations[g.id]?.length && probe))
+        .map(g=>[g.id,g]));
+      if (Object.keys(targets).length) {
         const periods=await read('plays',{games:targets,rotations});
         if (periods) deep[year]=now;
         for (const [id,g] of Object.entries(targets)) {
@@ -565,19 +742,26 @@ const Updates=(()=>{
             (periods?'No published events in this snapshot':'Event download or decoding failed');
         }
       }
-      for (const g of Object.values(extras)) stage(g);
+      for (const g of Object.values(extras)) {
+        if (g.sides.some(s=>s.inactive)) coverage.roster=Math.max(coverage.roster||0,g.date);
+        if (rotations[g.id]?.length) coverage.rotations=Math.max(coverage.rotations||0,g.date);
+        if (missing(g).includes('quarter plus/minus') && (probe || small)) g.periodReason=retries['gamerotation '+g.id]?
+          'Rotation source unavailable':rotations[g.id]?.length?
+          'Rotation conflicts with verified clocks or margins':'Awaiting verified rotations';
+        stage(g);
+      }
       await flush();
     }
     const checked=scheduleOK || !!csvData.Games && !errors.some(e=>e.startsWith('Moore'));
     const waiting=Object.values(games).some(g=>g.date<today && g.date>=recent && missing(g).length);
     const playerSlice=!!csvData.PlayerStatistics && !errors.some(e=>e.startsWith('Moore'));
     const next={...state,attempt:now,sweep:sweep?now:state.sweep,failed:!checked,days:scheduleOK?[...days]:undefined,
-      errors,waiting,deep,retries,
+      errors,waiting,deep,retries,coverage,supplement,absent,
       failures:checked?0:(state.failures||0)+1,
       checked:checked?now:state.checked,scanned:scheduleOK?today:state.scanned,
       detail:details && csvData.PlayerStatistics && csvData.TeamStatistics?now:state.detail};
     return {state:next,changed:found,checked,playerSlice};
   }
-  return {refresh,matchesBundle,legacy,moore,parse,merge,missing,category,record,applyPeriods,schedule,sports,eastern,interval,shift,identity,verify};
+  return {refresh,scoreboard,summary,traditional,gameRotations,matchesBundle,legacy,moore,parse,merge,missing,category,record,applyPeriods,schedule,sports,eastern,interval,shift,identity,verify};
 })();
 if (typeof module!=='undefined') module.exports=Updates;

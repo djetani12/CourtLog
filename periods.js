@@ -31,15 +31,35 @@ const Periods = (() => {
       if (!edges.has(a)) edges.set(a,[]);
       edges.get(a).push([b,d]);
     }
-    const intervals=[];
+    const intervals=[], totals=new Map();
     for (const r of rows) {
       const p=Number(r.person_id), h=side.get(p);
       const a=Number(r.in_time_real), b=Number(r.out_time_real), d=Number(r.pt_diff);
-      if (!r.rotation_complete || r.pt_diff==null || !Number.isInteger(d) || h==null ||
+      if (Number(r.game_id??game.id)!==game.id || r.in_time_real==null || r.out_time_real==null ||
+          !Number.isInteger(a) || !Number.isInteger(b) || !r.rotation_complete || r.pt_diff==null || !Number.isInteger(d) || h==null ||
           Number(r.team_id)!==1610612737+game.sides[h].team || !(0<=a && a<=b && b<=bounds.at(-1))) return;
-      link(a,b,h?-d:d);
-      link(b,a,h?d:-d);
+      totals.set(p,(totals.get(p)||0)+d);
       intervals.push([p,a,b,d]);
+    }
+    // Quarantine one inconsistent player's differentials, not their clock.
+    // All other stints must reconcile without using any of those edges.
+    const bad=[];
+    for (const s of game.sides) s.ids.forEach((p,j)=>{
+      if (!totals.has(p) || totals.get(p)!==s.full[j][16]) bad.push(p);
+    });
+    if (bad.length>1 || bad.some(p=>!totals.has(p))) return;
+    const active=new Set();
+    const changes=intervals.flatMap(([p,a,b,d])=>{
+      if (!bad.includes(p)) {
+        link(a,b,side.get(p)?-d:d);
+        link(b,a,side.get(p)?d:-d);
+      }
+      return a===b?[]:[[a,p,1],[b,p,-1]];
+    }).sort((a,b)=>a[0]-b[0] || a[2]-b[2]);
+    for (const [i,[t,p,dir]] of changes.entries()) {
+      if (active.has(p)===(dir===1)) return;
+      if (dir===1) active.add(p); else active.delete(p);
+      if (changes[i+1]?.[0]>t && game.sides.some(s=>s.ids.filter(id=>active.has(id)).length!==5)) return;
     }
     for (const [t,m] of margins) for (const [u,d] of edges.get(t)||[]) {
       if (margins.has(u) && margins.get(u)!==m+d) return;
@@ -50,7 +70,7 @@ const Periods = (() => {
       const a=Math.max(start,bounds[i]), b=Math.min(end,bounds[i+1]);
       if (a>=b) continue;
       if (!period.has(p)) return;
-      const pm=a===start && b===end?d:(margins.get(b)-margins.get(a))*(side.get(p)?-1:1);
+      const pm=bad.includes(p)?0:a===start && b===end?d:(margins.get(b)-margins.get(a))*(side.get(p)?-1:1);
       if (!Number.isFinite(pm)) return;
       const [ticks,margin]=resolved[i].get(p)||[0,0];
       resolved[i].set(p,[ticks+b-a,margin+pm]);
@@ -58,17 +78,82 @@ const Periods = (() => {
     for (const [h,s] of game.sides.entries()) {
       for (const [i,m] of resolved.entries()) {
         const values=s.ids.map(p=>m.get(p)||[0,0]);
+        const j=s.ids.indexOf(bad[0]);
+        if (j>=0 && m.has(bad[0])) values[j][1]=5*(lines[h][i]-lines[1-h][i])-sum(values,1);
         if (sum(values,0)!==50*length(i+1) || sum(values,1)!==5*(lines[h][i]-lines[1-h][i])) return;
       }
       for (const [j,p] of s.ids.entries()) {
         const values=resolved.map(m=>m.get(p)||[0,0]);
         if (sum(values,1)!==s.full[j][16] || Math.abs(sum(values,0)/10-s.full[j][0])>4 ||
-            values.some(([ticks],i)=>!ticks && box[i].get(p)?.[0])) return;
+            values.some(([ticks,pm],i)=>Math.abs(ticks/10-(box[i].get(p)?.[0]??0))>4 ||
+              !ticks && box[i].get(p)?.[0] || pm>lines[h][i] || pm< -lines[1-h][i])) return;
       }
     }
     for (const [i,m] of resolved.entries()) for (const [p,[ticks,pm]] of m) {
       box[i].get(p)[0]=ticks/10;
       box[i].get(p)[16]=pm;
+    }
+    return bad.length?'balanced':'verified';
+  }
+
+  // A substitution at a scoring clock may be listed on either side of a
+  // basket. Bound the possible transfer between the two players by *all*
+  // points at that tick. This deliberately allows more orders than the feed.
+  // Only publish a margin invariant across every feasible flow.
+  function reconcile(s,periods,swaps,lines) {
+    const node=()=>({edges:[],balance:0});
+    function link(a,b,lo,hi) {
+      const edge={to:b,room:hi-lo}, back={to:a,room:0,reverse:edge};
+      edge.reverse=back;
+      a.edges.push(edge);
+      b.edges.push(back);
+      a.balance-=lo;
+      b.balance+=lo;
+      return edge;
+    }
+    const players=s.ids.map(node), cells=[];
+    const quarters=periods.map((rows,q)=>rows.map((row,j)=>{
+      if (!row) return;
+      const cell=node();
+      players[j].balance+=row[16];
+      const limit=lines[0][q]+lines[1][q];
+      const edge=link(cell,players[j],-limit-row[16],limit-row[16]);
+      cells.push({row,edge,limit});
+      return cell;
+    }));
+    players.forEach((p,j)=>p.balance-=s.full[j][16]);
+    for (const {q,out,into,prior,points,h} of swaps) {
+      const a=quarters[q][s.ids.indexOf(out)], b=quarters[q][s.ids.indexOf(into)];
+      if (!a || !b) return;
+      link(b,a,-points[1-h]-prior,points[h]-prior);
+    }
+    function path(start,goal,skip) {
+      const queue=[start], via=new Map([[start,null]]);
+      for (const u of queue) for (const edge of u.edges) {
+        if (!edge.room || edge===skip || via.has(edge.to)) continue;
+        via.set(edge.to,edge);
+        if (edge.to===goal) {
+          const route=[];
+          for (let e=edge;e;e=via.get(e.reverse.to)) route.push(e);
+          return route;
+        }
+        queue.push(edge.to);
+      }
+    }
+    const source=node(),sink=node();
+    for (const p of [...players,...quarters.flat().filter(Boolean)]) {
+      if (p.balance>0) link(source,p,0,p.balance);
+      if (p.balance<0) link(p,sink,0,-p.balance);
+    }
+    for (let route; (route=path(source,sink));) {
+      const n=Math.min(...route.map(e=>e.room));
+      for (const e of route) {e.room-=n;e.reverse.room+=n;}
+    }
+    if (source.edges.some(e=>e.room) || sink.edges.some(e=>e.reverse.room)) return;
+    // An edge can change iff a residual cycle uses it (not its own reverse).
+    for (const {row,edge,limit} of cells) {
+      const variable=[edge,edge.reverse].some(e=>e.room && path(e.to,e.reverse.to,e.reverse));
+      row[16]=variable?null:edge.reverse.room-limit;
     }
     return true;
   }
@@ -90,6 +175,8 @@ const Periods = (() => {
     }));
     for (const r of events) alias(Number(r.person_id),r.player_name);
     const box=[], lines=[[],[]], fouls=[[0,0],[0,0]];
+    const swaps=[[],[]];
+    let tick,scored;
     let lineup, clock, ended=true, validFouls=true, opening;
     for (const r of events) {
       const q=Number(r.period), p=Number(r.person_id), h=side.get(p), time=r.seconds_remaining;
@@ -108,6 +195,10 @@ const Periods = (() => {
       for (const pid of lineup) {
         if (!period.has(pid)) period.set(pid,Array(17).fill(0));
         period.get(pid)[0]+=clock-time;
+      }
+      if (tick!==q+':'+time) {
+        tick=q+':'+time;
+        scored=[0,0];
       }
       clock=time;
       if (r.is_period && r.sub_type==='end') {
@@ -130,6 +221,7 @@ const Periods = (() => {
         }
         const incoming=candidates.filter(x=>!lineup.has(x));
         if (!lineup.delete(p) || incoming.length!==1) return reject('Unresolved substitution in period '+q+' at '+time+'s remaining');
+        swaps[h].push({q:q-1,out:p,into:incoming[0],h,prior:scored[h]-scored[1-h],points:scored});
         lineup.add(incoming[0]);
         continue;
       }
@@ -159,12 +251,13 @@ const Periods = (() => {
       else if (r.is_block) a[5]++;
       else if (r.is_turnover) a[14]++;
       else if (r.is_foul) a[15]++;
+      scored[h]+=points;
       a[1]+=points;
       lines[h][q-1]+=points;
       for (const pid of lineup) period.get(pid)[16]+=side.get(pid)===h?points:-points;
     }
     if (!ended || !linesOK(sides,lines) || game.lines && JSON.stringify(lines)!==JSON.stringify(game.lines)) return reject('Incomplete or conflicting period scores');
-    const verifiedRotation=!!rotations(intervals,side,lines,box,game);
+    const rotation=rotations(intervals,side,lines,box,game);
     const result=[];
     for (const [h,s] of sides.entries()) {
       const periods=box.map(m=>s.ids.map(p=>m.get(p)||null));
@@ -174,19 +267,31 @@ const Periods = (() => {
         if (sum(active,16)!==5*(lines[h][i]-lines[1-h][i])) for (const r of active) r[16]=null;
         for (const r of active) r[0]=Math.round(r[0]*10)/10;
       }
+      const exact=!rotation && swaps[h].some(x=>x.points[0] || x.points[1]) &&
+        reconcile(s,periods,swaps[h],lines);
       for (const [j,full] of s.full.entries()) {
         const rows=periods.map(period=>period[j]).filter(Boolean);
         if (!rows.length || Math.abs(sum(rows,0)-full[0])>4) return reject('Player minutes mismatch: '+s.ids[j]);
         if (sum(rows,1)!==full[1]) return reject('Player scoring mismatch: '+s.ids[j]);
-        for (let i=2;i<17;i++) if (full[i]==null || rows.some(r=>r[i]==null) || sum(rows,i)!==full[i])
+        for (let i=2;i<(exact?16:17);i++) if (full[i]==null || rows.some(r=>r[i]==null) || sum(rows,i)!==full[i])
           for (const row of rows) row[i]=null;
       }
       const starts=s.ids.filter(p=>opening.has(p));
       if (s.starts.length && s.starts.some(p=>!opening.has(p))) return reject('Opening five disagree with starters');
-      result.push({periods,starts,...(validFouls?{fouls:fouls[h]}:{})});
+      result.push({periods,starts,...(exact?{exact:true}:{}),...(validFouls?{fouls:fouls[h]}:{})});
     }
-    return {lines,sides:result,verifiedRotation};
+    return {lines,sides:result,verifiedRotation:!!rotation,rotation};
   }
-  return {replay,linesOK};
+  // Upgrade an already verified event box without re-reading a season of plays.
+  function upgrade(game,rows) {
+    if (!linesOK(game.sides,game.lines) || !game.sides.every(s=>s.complete && s.periods?.length===game.lines[0].length)) return;
+    const side=new Map(), box=game.lines[0].map(()=>new Map());
+    game.sides.forEach((s,h)=>s.ids.forEach((p,j)=>{
+      side.set(p,h);
+      s.periods.forEach((period,i)=>{if (period[j]) box[i].set(p,period[j]);});
+    }));
+    return rotations(rows,side,game.lines,box,game);
+  }
+  return {replay,linesOK,upgrade};
 })();
 if (typeof module!=='undefined') module.exports=Periods;
