@@ -7,7 +7,7 @@ const Updates=(()=>{
   const validTeam=n=>Number.isInteger(n)&&n>=0&&n<30;
   const type=id=>types[Math.floor(id/1e7)];
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-  const num=x=>x==null || x===''?null:Number(x);
+  const num=x=>x==null || typeof x==='string' && !x.trim()?null:Number(x);
   const dateOf=x=>Number((x instanceof Date?x.toISOString():String(x)).slice(0,10).replaceAll('-',''));
   const season=d=>Math.floor(d/10000)+Number(d%10000>=901);
   const minute=60000;
@@ -51,7 +51,9 @@ const Updates=(()=>{
   function verify(g) {
     const [a,b]=g.sides;
     if (g.lines && g.lines[0]?.length===4 && Periods.linesOK(g.sides.map(s=>({pts:s.pts})),g.lines)) {
-      for (const s of g.sides) if (s.total && Math.abs(s.minutes-14400)<=60) s.total[0]=s.minutes=14400;
+      for (const s of g.sides) if (s.total && (Math.abs(s.minutes-14400)<=60 ||
+          s.full.length>=5 && s.full.every(r=>r[0]!=null) &&
+          Math.abs(s.full.reduce((n,r)=>n+r[0],0)-14400)<=s.full.length)) s.total[0]=s.minutes=14400;
     }
     if (!a.total || !b.total || g.partial || !a.minutes || a.minutes!==b.minutes ||
         a.minutes<14400 || (a.minutes-14400)%1500 || g.sides.some((s,h)=>
@@ -62,9 +64,14 @@ const Updates=(()=>{
     const played=new Set(g.sides.flatMap(s=>s.ids));
     for (const s of g.sides) {
       for (const p of played) delete s.out[p];
-      if (s.inactive && !Object.values(s.out).includes('Inactive')) delete s.inactive;
+      if (s.inactive && !Object.values(s.out).includes('Inactive') && !s.reportedInactive?.some(p=>s.out[p]))
+        delete s.inactive;
+      if (s.unresolved) {
+        s.unresolved=s.unresolved.filter(p=>!s.out[p] && !s.ids.includes(p));
+        s.ambiguous=!!s.unresolved.length;
+      }
       if (s.starts.length!==5 || s.starts.some(p=>!s.ids.includes(p))) s.starts=[];
-      s.complete=Number(!!s.total && s.ids.length>=5 && !s.ambiguous &&
+      s.complete=Number(!!s.total && s.ids.length>=5 && !s.ambiguous && s.full.every(r=>r[0]!=null && r[0]<=s.minutes/5) &&
         Math.abs(s.full.reduce((n,r)=>n+r[0],0)-s.minutes)<=s.ids.length &&
         s.total.slice(1).every((_,j)=>{
           const i=j+1;
@@ -80,10 +87,10 @@ const Updates=(()=>{
     g.names[p]=name;
     if (!row[0] && !row.some(Boolean)) {
       if (/^(DNP|DND|NWT|Inactive)(?:\b|_)/i.test(status)) s.out[p]=status;
-      else s.ambiguous=true;
+      else (s.unresolved??=[]).push(p);
       return;
     }
-    if (row[0]==null || row[0]>7200 || g.sides[1-h].ids.includes(p)) throw Error('Conflicting appearance');
+    if (row[0]>7200 || g.sides[1-h].ids.includes(p)) throw Error('Conflicting appearance');
     const j=s.ids.indexOf(p);
     if (j>=0) {
       if (!same(row,s.full[j])) throw Error('Conflicting duplicate player');
@@ -149,7 +156,7 @@ const Updates=(()=>{
   function moore({Games=[],TeamStatistics=[],PlayerStatistics=[]}) {
     const games={}, boxes={}, conflicts=new Set();
     // M.SS applies to a whole date group, never a lone short decimal.
-    const decimalDates=new Set(PlayerStatistics.filter(r=>(r[15].split('.')[1]||'').length>2).map(r=>dateOf(r[4])));
+    const decimalDates=new Set(PlayerStatistics.filter(r=>((r[15]||'').split('.')[1]||'').length>2).map(r=>dateOf(r[4])));
     for (const r of Games) {
       const id=+r[0];
       if (r[11]!==type(id)) continue;
@@ -176,10 +183,17 @@ const Updates=(()=>{
       g.lines=pair.map(r=>[...r.slice(31,35),...r.slice(55,57).filter(Boolean)].map(num));
       for (const [h,r] of pair.entries()) {
         const s=g.sides[h];
-        s.minutes=Math.round(+r[30])*60;
+        s.minutes=num(r[30])==null?null:Math.round(+r[30])*60;
         if (type(g.id)==='Regular Season' && /^\d+$/.test(r[45]) && /^\d+$/.test(r[46]))
           s.gamesPlayed=Number(r[45])+Number(r[46]);
         s.total=[s.minutes,...[10,26,12,14,13,16,15,19,18,22,21,25,24,28,27,29].map(i=>num(r[i]))];
+        // Some exports include non-player team rebounds only in REB.
+        const teamBoards=num(r[53]), t=s.total;
+        if (teamBoards>0 && t[12]!=null && t[13]!=null && t[2]===t[12]+t[13]+teamBoards)
+          t[2]=t[12]+t[13];
+        if (t[16]==null) t[16]=s.pts-g.sides[1-h].pts;
+        if (s.minutes==null && Periods.linesOK(g.sides.map(x=>({pts:x.pts})),g.lines))
+          s.minutes=t[0]=14400+1500*(g.lines[0].length-4);
         s.extra=[40,39,41,42,36,37,54].map(i=>num(r[i]));
         if (!s.extra.every(n=>n==null || Number.isInteger(n)&&n>=0)) delete s.extra;
       }
@@ -193,7 +207,7 @@ const Updates=(()=>{
       if (g.date!==date || g.sides[h].team!==tm || g.sides[1-h].team!==opp ||
           !g.partial && r[13]!==String(Number(g.sides[h].pts>g.sides[1-h].pts))) continue;
       const m=num(r[15]);
-      const seconds=m==null?null:date>=20241001 && date<=20260630 && !decimalDates.has(date) ?
+      const seconds=!Number.isFinite(m)?null:date>=20241001 && date<=20260630 && !decimalDates.has(date) ?
         Math.floor(m)*60+Math.round(m%1*100):Math.round(m*60);
       const row=[seconds,...[16,31,17,19,18,21,20,24,23,27,26,30,29,33,32,34].map(i=>num(r[i]))];
       player(g,h,+r[2],r.slice(0,2).join(' ').trim(),row,r[37].trim(),r[38].trim());
@@ -203,6 +217,95 @@ const Updates=(()=>{
       else verify(g);
     }
     return games;
+  }
+
+  // Match only NBA game, side and person IDs. A complete second box may
+  // supply clocks/participants, not a scatter of unrelated counting stats.
+  function reconcile(primary,other) {
+    if (!other || !identity(primary,other) || primary.partial || other.partial ||
+        primary.sides.some((s,h)=>s.pts!==other.sides[h].pts)) return primary;
+    const candidate=structuredClone(primary);
+    for (const [h,s] of candidate.sides.entries()) {
+      const alt=other.sides[h];
+      const conflicts=new Set();
+      for (const [j,p] of s.ids.entries()) {
+        const row=s.full[j], b=alt.full[alt.ids.indexOf(p)];
+        if (!b) continue;
+        for (let i=1;i<17;i++) if (row[i]!=null && b[i]!=null && row[i]!==b[i]) conflicts.add(i);
+      }
+      if (conflicts.size) s.conflicts=[...conflicts].sort((a,b)=>a-b);
+    }
+    if (!other.sides.every(s=>s.complete) || !candidate.sides.every((s,h)=>
+        s.total && s.ids.every(p=>other.sides[h].ids.includes(p)))) return candidate;
+    const filled=structuredClone(candidate);
+    for (const [h,s] of filled.sides.entries()) {
+      const alt=other.sides[h];
+      for (const [i,p] of alt.ids.entries()) {
+        const j=s.ids.indexOf(p);
+        if (j<0) {
+          if (s.periods) return candidate;
+          player(filled,h,p,other.names[p],alt.full[i],'','');
+        } else if (s.full[j][0]==null) s.full[j][0]=alt.full[i][0];
+      }
+      if (!s.starts.length) s.starts=alt.starts;
+      Object.assign(s.out,alt.out);
+    }
+    return verify(filled).sides.every(s=>s.complete)?filled:candidate;
+  }
+
+  // Only repair a demonstrably broken margin. Validate the entire stint
+  // graph against both finals, five-player clocks and individual scoring.
+  function repairMargins(g,rows) {
+    if (!rows?.length || g.partial || !g.sides.every(s=>s.total) ||
+        !g.sides.some(s=>s.full.reduce((n,r)=>n+r[16],0)!==5*s.total[16])) return false;
+    const copy=structuredClone(g), end=g.sides[0].minutes*2, changes=new Map(), edges=new Map();
+    const totals=new Map();
+    for (const [h,s] of copy.sides.entries()) for (const [j,p] of s.ids.entries())
+      totals.set(p,{h,j,ticks:0,pts:0,pm:0});
+    function edge(a,b,d) {
+      if (!edges.has(a)) edges.set(a,[]);
+      edges.get(a).push([b,d]);
+    }
+    for (const r of rows) {
+      const p=Number(r.person_id), t=totals.get(p), a=Number(r.in_time_real), b=Number(r.out_time_real);
+      if (!t || Number(r.game_id)!==g.id || team(r.team_id)!==g.sides[t.h].team || !r.rotation_complete ||
+          ![r.in_time_real,r.out_time_real,r.player_pts,r.pt_diff].every(x=>num(x)!=null && Number.isInteger(Number(x))) ||
+          a<0 || b<a || b>end || Number(r.player_pts)<0 || a===b && (Number(r.player_pts) || Number(r.pt_diff))) return false;
+      t.ticks+=b-a;t.pts+=Number(r.player_pts);t.pm+=Number(r.pt_diff);
+      const d=(t.h?-1:1)*Number(r.pt_diff);
+      edge(a,b,d);edge(b,a,-d);
+      if (a===b) continue;
+      for (const time of [a,b]) {
+        if (!changes.has(time)) changes.set(time,[]);
+        changes.get(time).push([p,time===a]);
+      }
+    }
+    const active=new Set(), margins=new Map([[0,0]]);
+    if (!changes.has(0) || !changes.has(end)) return false;
+    for (const time of [...changes.keys()].sort((a,b)=>a-b)) {
+      for (const [p,on] of changes.get(time).sort((a,b)=>a[1]-b[1])) {
+        if (active.has(p)===on) return false;
+        if (on) active.add(p); else active.delete(p);
+      }
+      if (g.sides.some(s=>s.ids.filter(p=>active.has(p)).length!==(time===end?0:5))) return false;
+    }
+    for (const [a,m] of margins) for (const [b,d] of edges.get(a)||[]) {
+      if (margins.has(b) && margins.get(b)!==m+d) return false;
+      margins.set(b,m+d);
+    }
+    if (margins.size!==edges.size || margins.get(end)!==g.sides[0].total[16]) return false;
+    for (const {h,j,ticks,pts,pm} of totals.values()) {
+      const s=copy.sides[h], row=s.full[j];
+      if (!ticks || Math.abs(ticks/10-row[0])>1 || pts!==row[1]) return false;
+      if (row[16]!==pm) {
+        row[16]=pm;
+        for (const q of s.periods||[]) if (q[j]) q[j][16]=null;
+      }
+    }
+    if (!verify(copy).sides.every(s=>s.complete)) return false;
+    g.sides=copy.sides;
+    g.marginSource='Verified rotation margins';
+    return true;
   }
 
   // Keep a better section when a provider lags. A complete corrected player
@@ -225,18 +328,26 @@ const Updates=(()=>{
       if (prev.extra && next.extra) s.extra=next.extra.map((v,i)=>v??prev.extra[i]);
       if (!ready && had) {
         Object.assign(s,{ids:prev.ids,full:prev.full,starts:prev.starts,complete:1});
+        delete s.unresolved;
+        delete s.ambiguous;
         Object.assign(s,{total:prev.total,minutes:prev.minutes,extra:prev.extra});
       } else if (!ready) {
         const rows=new Map(prev.ids.map((p,i)=>[p,prev.full[i]]));
         next.ids.forEach((p,i)=>{
           const prior=rows.get(p);
-          rows.set(p,next.full[i].map((v,j)=>v??prior?.[j]??null));
+          const row=next.full[i];
+          // Avoid building a hybrid line when an incomplete revision
+          // contradicts known counts. Only fill compatible omissions.
+          const conflict=prior && row.some((v,j)=>v!=null && prior[j]!=null && v!==prior[j]);
+          rows.set(p,conflict && row.includes(null)?prior:row.map((v,j)=>v??prior?.[j]??null));
         });
         s.ids=[...rows.keys()];s.full=[...rows.values()];
       }
       if (!s.starts.length && prev.starts.every(p=>s.ids.includes(p))) s.starts=prev.starts;
-      if (s.complete) delete s.ambiguous;
+      if (s.complete && !s.unresolved?.length) delete s.ambiguous;
       if (prev.inactive) s.inactive=true;
+      if (prev.reportedInactive || next.reportedInactive)
+        s.reportedInactive=[...new Set([...(prev.reportedInactive||[]),...(next.reportedInactive||[])])];
       if (s.record && old.sides.some((side,i)=>side.pts!==result.sides[i].pts)) delete s.record;
       if (prev.periods && !next.periods) {
         if (s.ids.length===prev.ids.length && s.ids.every((p,i)=>same(s.full[i],prev.full[prev.ids.indexOf(p)])) &&
@@ -295,7 +406,9 @@ const Updates=(()=>{
     'three_pointers_made three_pointers_attempted free_throws_made free_throws_attempted rebounds_offensive '+
     'rebounds_defensive turnovers fouls_personal plus_minus_points').split(' ');
   function hoopRow(r) {
-    const clock=/^(\d+):([0-5]\d)$/.exec(r.minutes);
+    // NBA season exports occasionally round the seconds component to 60.
+    // Carry it to the next minute; the side still has to pass clock checks.
+    const clock=/^(\d+):([0-5]\d|60)$/.exec(r.minutes);
     return [clock?+clock[1]*60 + +clock[2]:null,...statKeys.map(k=>num(r[k]))];
   }
   function schedule(rows,from,today,pending,days,through=today,known={}) {
@@ -330,7 +443,8 @@ const Updates=(()=>{
       const name=[r.first_name,r.family_name??r.last_name].join(' ').trim();
       if (kind==='inactive') {
         if (g.sides.some(x=>x.ids.includes(p))) continue;
-        s.out[p]='Inactive';
+        if (!s.out[p]) s.out[p]='Inactive';
+        if (s.out[p]!=='Inactive' && !s.reportedInactive?.includes(p)) (s.reportedInactive??=[]).push(p);
         g.names[p]=name;
         s.inactive=true;
       } else player(g,h,p,name,hoopRow(r),r.comment||'',r.position);
@@ -501,6 +615,14 @@ const Updates=(()=>{
     final(box,g.sides.map(s=>s.pts),g.sides[Number(g.sides[1].pts>g.sides[0].pts)].team);
     sports({[g.id]:box},teams,players,[]);
     if (!box.sides.every(s=>s.complete)) throw Error('Unreconciled game box');
+    return supplementBox(g,box);
+  }
+
+  function supplementBox(g,box) {
+    // Targeted retries may complete an existing revision, not silently
+    // swap a verified box for another internally consistent revision.
+    const candidate=reconcile(g,box);
+    if (candidate.sides.every(s=>s.complete)) return merge(box,candidate);
     return merge(g,box);
   }
 
@@ -563,7 +685,7 @@ const Updates=(()=>{
         const [teams,players]=await Promise.all([read('team'),read('player')]);
         sports({[id]:box},teams,players,[]);
         if (!box.sides.every(s=>s.complete)) throw Error('Incomplete or unreconciled season box');
-        return merge(g,box);
+        return supplementBox(g,box);
       });
       if (next && next.sides.every((s,h)=>{
         const prev=original.sides[h];
@@ -587,6 +709,11 @@ const Updates=(()=>{
       await publish({[id]:saved});
       changed=true;
     }
+    if (g.sides.some(s=>!s.complete && s.total && s.full.reduce((n,r)=>n+r[16],0)!==5*s.total[16])) {
+      const rows=await rawGame('gamerotation',data=>gameRotations(g,data)) ||
+        await attempt('Season rotations',async()=>(await read('rotations')).filter(r=>Number(r.game_id)===id));
+      repairMargins(g,rows);
+    }
     await commit();
     if (!g.lines || g.sides.some(s=>!s.inactive)) {
       await rawGame('boxscoresummaryv3',data=>{
@@ -599,10 +726,12 @@ const Updates=(()=>{
           if (!s.inactive) return;
           const side=g.sides[h];
           side.inactive=true;
+          if (s.reportedInactive) side.reportedInactive=s.reportedInactive;
           for (const [pid,value] of Object.entries(s.out)) {
             if (value==='Inactive' && !side.out[pid]?.startsWith('Inactive -')) side.out[pid]=value;
           }
         });
+        verify(g);
       });
       await commit();
     }
@@ -624,8 +753,9 @@ const Updates=(()=>{
     }
     const unresolved=missing(saved);
     if (unresolved.includes('verified player boxes') && !errors.length) errors.push('Validation failed: full boxes not reconciled');
-    return {changed,errors,unresolved,reason:unresolved.length?
-      errors.join('; ')||'No additional verified values published':'Complete and verified'};
+    const reason=!unresolved.length?'Complete and verified':changed?'Partial recovery · '+unresolved.join(', '):
+      errors.length?'Unchanged · '+errors.join('; '):'No additional verified values published';
+    return {changed,errors,unresolved,reason};
   }
 
   async function parquet(name,year,{reuse=false,...params}={}) {
@@ -746,11 +876,16 @@ const Updates=(()=>{
       const needBoxes=Object.values(batch).some(g=>!g.partial && !fresh[g.id]?.sides.every(s=>s.complete) &&
         (g.date>through && !games[g.id]?.sides.every(s=>s.complete) || due));
       const enrich=details || needBoxes;
+      // For blank reserve rows, game-day evidence is a core dependency.
+      // Read it once so reconciliation doesn't choose a different revision
+      // just because the roster normally arrives in the enrichment pass.
+      let reports;
       if (needBoxes) {
         const [t,p]=await Promise.all([read('team'),read('player')]);
+        if (selected.some(g=>g.sides.some(s=>s.unresolved?.length))) reports=await read('roster');
         const fallback=structuredClone(batch);
         const valid=await attempt('Box scores '+year,()=>{
-          sports(fallback,t||[],p||[],[]);
+          sports(fallback,t||[],p||[],reports||[]);
           return true;
         },false);
         if (valid) Object.assign(batch,fallback);
@@ -763,7 +898,12 @@ const Updates=(()=>{
           else delete batch[g.id];
           continue;
         }
-        batch[g.id]=alt && identity(alt,g)?merge(alt,g):g;
+        if (alt && identity(alt,g)) {
+          const joined=merge(alt,reconcile(g,alt));
+          for (const [h,s] of g.sides.entries()) if (s.unresolved?.length)
+            joined.sides[h].unresolved=[...new Set([...(joined.sides[h].unresolved||[]),...s.unresolved])];
+          batch[g.id]=verify(joined);
+        } else batch[g.id]=g;
       }
       for (const id of pending) if (season(games[id].date)===year) batch[id]??=games[id];
       const work={};
@@ -783,7 +923,11 @@ const Updates=(()=>{
           }
         }
         if (old?.partial && g.partial && !identity(old,g) && !old.sides.some(s=>s.ids.length)) old=null;
-        const next=merge(old,g);
+        // Do not let a different, unversioned mirror undo an adjudicated
+        // box just because it was fetched later. Keep compatible enrichment.
+        const protect=old && (old.marginSource || old.sides.some(s=>s.conflicts?.length)) &&
+          old.sides.every((s,h)=>s.complete && s.pts===g.sides[h].pts);
+        const next=protect?merge(g,old):merge(old,g);
         stage(next);
         if (!next.partial && (mode!=='retry' || missing(next).length || !old)) work[g.id]=next;
       }
@@ -797,7 +941,7 @@ const Updates=(()=>{
       const small=enrich || probe && gaps;
       const rotations={};
       if (small) {
-        const [roster,stints]=await Promise.all([read('roster'),read('rotations')]);
+        const [roster,stints]=await Promise.all([reports===undefined?read('roster'):reports,read('rotations')]);
         const dateById=new Map((rows||[]).map(r=>[Number(r.game_id),dateOf(r.game_date)]));
         for (const [key,data] of [['roster',roster],['rotations',stints]]) for (const r of data||[]) {
           const date=dateById.get(Number(r.game_id));
@@ -844,6 +988,7 @@ const Updates=(()=>{
         if (!g.sides.every(s=>s.complete))
           extras[g.id]=await load('boxscoretraditionalv3',g,data=>traditional(g,data)) || g;
       });
+      for (const g of Object.values(extras)) repairMargins(g,rotations[g.id]);
       const eligible=Object.values(extras).filter(g=>g.sides.every(s=>s.complete) &&
         (g.date>=recent || manual || g.sides.some(s=>!s.periods || s.periods.some(q=>q.some(r=>r?.includes(null))))));
       if (json && probe) {
@@ -901,6 +1046,6 @@ const Updates=(()=>{
       detail:details && csvData.PlayerStatistics && csvData.TeamStatistics?now:state.detail};
     return {state:next,changed:found,checked,playerSlice};
   }
-  return {repair,refresh,scoreboard,summary,traditional,gameRotations,matchesBundle,legacy,moore,parse,merge,missing,category,record,applyPeriods,schedule,sports,eastern,interval,shift,identity,verify};
+  return {repairMargins,reconcile,repair,refresh,scoreboard,summary,traditional,gameRotations,matchesBundle,legacy,moore,parse,merge,missing,category,record,applyPeriods,schedule,sports,eastern,interval,shift,identity,verify};
 })();
 if (typeof module!=='undefined') module.exports=Updates;

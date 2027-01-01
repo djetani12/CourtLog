@@ -253,3 +253,44 @@ test('October 25 verified scoring and skipped rows reflect the actual last-N bou
     assert.ok(!result.selected.some(r=>r[1]===id));
   }
 });
+
+test('7.1: restored appearances agree across game, log, last N and both availability modes',async()=>{
+  for (const [id,p,sec] of [[22600087,1642862,198],[22600090,1626204,314],[22600009,203992,533],
+    [22600009,203084,306],[22600119,1642860,248],[22600142,1641724,160]]) {
+    const g=await get(id), s=g.sides.find(s=>s.ids.includes(p));
+    assert.ok(s.complete && !s.out[p]);
+    assert.equal(s.full[s.ids.indexOf(p)][0],sec);
+    const rows=await archive.games(p), i=rows.findIndex(r=>r[1]===id);
+    assert.equal(rows.filter(r=>r[1]===id).length,1);
+    assert.equal(rows[i][5],sec);
+    const q={type:'regular',conditions:[],id:p,n:rows.length-i};
+    assert.equal((await archive.playerSelection(q)).selected[0][1],id);
+    assert.equal(Stats.summarize([rows[i]]).avg[0],sec/60);
+    assert.ok(!(await archive.absences(p)).missed.some(r=>r[0]===id));
+    for (const mode of ['confirmed','career']) for (const kind of ['with','without']) {
+      const {selected}=await archive.teamSelection({type:'all',mode,subject:s.team,conditions:[{id:p,side:'subject',kind}]});
+      assert.equal(selected.some(r=>r[1]===id),kind==='with');
+    }
+  }
+});
+
+test('7.1: team splits, clocks, rotation margins, inactive evidence and disputed counts',async()=>{
+  for (const id of [22600088,22600124,22600142,22600144,22600432,22600206,22600231,22600365]) {
+    const g=await get(id);
+    for (const s of g.sides) {
+      assert.ok(s.complete && s.full.every(r=>r[0]>0));
+      assert.ok(Math.abs(s.full.reduce((n,r)=>n+r[0],0)-14400)<=2);
+      assert.equal(s.total[2],s.total[12]+s.total[13]);
+      assert.equal(s.full.reduce((n,r)=>n+r[16],0),5*s.total[16]);
+    }
+  }
+  const sac=(await get(22600118)).sides[1];
+  assert.equal(sac.full[sac.ids.indexOf(203897)][14],4);
+  assert.ok(sac.conflicts.includes(14));
+  const nop=(await get(22600309)).sides[0];
+  assert.ok(!nop.complete && !nop.ids.includes(201599) && !nop.out[201599]);
+  const rows=(await archive.seasonRows(2027)).map(r=>Coverage.diagnose(r,20270101));
+  assert.equal(rows.length,490);
+  for (const [key,n] of [['Player boxes',1],['Inactive reports',5],['Source conflicts',22]])
+    assert.equal(rows.filter(r=>r.gaps.includes(key)).length,n,key);
+});

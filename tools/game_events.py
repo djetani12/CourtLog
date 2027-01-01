@@ -53,7 +53,20 @@ def extras(folder, games):
 
 
 def plain(name):
-    return unicodedata.normalize('NFKD',name).encode('ascii','ignore').decode()
+    name = name.casefold().translate(str.maketrans('đøł', 'dol'))
+    return ''.join(c for c in unicodedata.normalize('NFKD', name) if c.isascii() and c.isalnum())
+
+
+def aliases(name):
+    yield name
+    parts = name.split()
+    suffix = parts.pop() if parts and plain(parts[-1]) in {'jr','sr','ii','iii','iv','v','vi'} else ''
+    if len(parts) < 2:
+        return
+    first = parts[0]
+    for last in {' '.join(parts[1:]), parts[-1]}:
+        for tail in {'', suffix}:
+            yield from (last+tail, first+last+tail, first[0]+last+tail, last+tail+first, last+first+tail)
 
 
 def recent(folder, games, stints, roster):
@@ -69,7 +82,8 @@ def recent(folder, games, stints, roster):
             names = defaultdict(set)
             for pid,h in side.items():
                 if pid in roster:
-                    names[h,plain(roster[pid].split()[-1])].add(pid)
+                    for alias in aliases(roster[pid]):
+                        names[h,plain(alias)].add(pid)
             for r in rows:
                 pid = int(r['person_id'] or 0)
                 if pid in side and r['player_name']:
@@ -112,7 +126,7 @@ def recent(folder, games, stints, roster):
                     a[8]+=made*three
                     a[9]+=three
                     points = (2+three)*made
-                    assists = names[side[pid],plain(r['assist_player_name'])]
+                    assists = names[side[pid],plain(r['assist_player_name'])] & lineup
                     if made and len(assists)==1:
                         box[next(iter(assists))][q][3]+=1
                 elif r['is_free_throw']=='true':

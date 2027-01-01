@@ -193,6 +193,13 @@ test('OKC-style initial and surname distinguish teammates; duplicate initials re
     description:'SUB: K. Williams FOR Player'};
   f.events.splice(3,0,sub,{...sub,person_id:s.ids[5],seconds_remaining:100,description:'SUB: J. Williams FOR K. Williams'});
   assert.equal(Periods.replay(g,f.events).sides[0].periods[0][5][0],100);
+  g.names[s.ids[5]]="Kén-Rich O’Williams Jr.";
+  for (const variant of ["K. O'Williams","O-Williams, Kenrich Jr.","Kén Rich OWilliams Jr"]) {
+    sub.description='SUB: '+variant+' FOR Player';
+    assert.ok(Periods.replay(g,f.events));
+  }
+  sub.description='SUB: K. Williams FOR Player';
+  g.names[s.ids[5]]='Kenrich Williams';
   g.names[s.ids[6]]='Kevin Williams';
   assert.match(Periods.replay(g,f.events,[],reason=>reason),/Unresolved substitution/);
 });
@@ -452,4 +459,57 @@ test('a newly recovered period pair may still have unknown fields',async()=>{
   assert.ok(result.changed);
   assert.equal(saved.sides[0].periods[0][0][14],null);
   assert.equal(saved.sides[1].periods.length,4);
+});
+
+test('7.1: missing clocks remain unknown; complete ID-matched boxes fill them without replacing counts',()=>{
+  const f=fixture(), verified=box(f);
+  f.player[0].minutes=null;
+  f.player[0].comment='DNP - Coach';
+  f.player[1].minutes='47:60';
+  const incomplete=box(f);
+  assert.equal(incomplete.sides[0].full[0][0],null);
+  assert.equal(incomplete.sides[0].full[1][0],2880);
+  assert.equal(incomplete.sides[0].complete,0);
+  const recovered=U.reconcile(incomplete,verified);
+  assert.equal(recovered.sides[0].complete,1);
+  assert.equal(recovered.sides[0].full[0][0],2880);
+  verified.sides[0].ids[0]++;
+  assert.equal(U.reconcile(incomplete,verified).sides[0].complete,0);
+  f.player[0].minutes='0:00';
+  assert.equal(box(f).sides[0].full[0][0],0);
+});
+
+test('7.1: only side-linked affirmative evidence resolves a blank nonparticipant',()=>{
+  const f=fixture(),p=9000020;
+  f.player.push({...f.player[1],minutes:'',person_id:p,position:'',plus_minus_points:0});
+  const g=box({...f,roster:[]});
+  assert.equal(g.sides[0].complete,0);
+  U.sports({[f.id]:g},[],[],[f.roster[1]]);
+  assert.equal(g.sides[0].complete,0);
+  U.sports({[f.id]:g},[],[],[f.roster[0]]);
+  assert.equal(g.sides[0].complete,1);
+  assert.equal(g.sides[0].out[p],'Inactive');
+});
+
+test('7.1: require consistent rotation graph, positive stints and player scoring before margin recovery',()=>{
+  const f=fixture(),g=box(f);
+  const rows=U.gameRotations(g,rawRotation(g)).map((r,i)=>({...r,player_pts:f.player[i].points}));
+  g.sides[0].full[0][16]=-9;
+  U.verify(g);
+  assert.ok(!U.repairMargins(g,rows.slice(1)));
+  assert.ok(!U.repairMargins(g,[{...rows[0],player_pts:0},...rows.slice(1)]));
+  assert.ok(!U.repairMargins(g,[{...rows[0],pt_diff:2},...rows.slice(1)]));
+  assert.ok(U.repairMargins(g,rows));
+  assert.equal(g.sides[0].full[0][16],-1);
+  assert.ok(g.sides.every(s=>s.complete));
+});
+
+test('7.1: a partial targeted improvement never reports no new values',async()=>{
+  const f=fixture(),g=box({...f,roster:[]}), summary=rawSummary(g);
+  summary.boxScoreSummary.homeTeam.inactives=[];
+  const result=await U.repair(g,{json:async key=>key==='boxscoresummaryv3'?summary:rawRotation(g),
+    table:async()=>({[g.id]:Periods.replay(g,f.events)})});
+  assert.ok(result.changed);
+  assert.match(result.reason,/Partial recovery/);
+  assert.doesNotMatch(result.reason,/No additional/);
 });

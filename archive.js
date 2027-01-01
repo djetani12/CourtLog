@@ -214,9 +214,21 @@ const Archive = (() => {
       }
     }
     for (const g of all) if (g.id && g.sides) {
-      if (g.date<=meta.through && g.snapshot!==meta.through) {
+      if (g.date<=meta.through && (g.snapshot!==meta.through || !g.reconciled && g.date>=meta.reconciledFrom)) {
         const raw=(await gameGroup(Math.floor(g.id/100)))[g.id];
         if (raw && !raw.partial) {
+          if (g.snapshot===meta.through && !g.reconciled) {
+            const bundled=await baseGame(g.id);
+            if (Updates.identity(g,bundled) && bundled.sides.every(s=>s.complete)) {
+              latest[g.id]=Updates.merge(g,bundled);
+              continue;
+            }
+            if (Updates.identity(g,bundled)) {
+              latest[g.id]=Updates.verify({...g,sides:g.sides.map((s,h)=>({...s,
+                unresolved:bundled.sides[h].unresolved||s.unresolved}))});
+              continue;
+            }
+          }
           if (raw.sides.every(s=>s.periods) || !g.sides.every(s=>s.periods)) continue;
           const bundled=await baseGame(g.id);
           latest[g.id]=Updates.merge(g,bundled);
@@ -322,6 +334,7 @@ const Archive = (() => {
       const publish=async changes=>{
         for (const g of Object.values(changes)) {
           g.snapshot=meta.through;
+          g.reconciled=true;
           touched.add(g.id);
           if (target) {
             state.coverage={...state.coverage};

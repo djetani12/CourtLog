@@ -8,7 +8,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from build_absences import OUT
-from build_data import ROOT, compact, indices, teams
+from build_data import ROOT, compact, indices, teams, source_minutes
 
 DATA = ROOT / 'data'
 TYPES = {2: 'Regular Season', 4: 'Playoffs', 5: 'Play-in Tournament'}
@@ -82,7 +82,10 @@ def boxes(folder, games):
         if not int(r[26] or 0):
             missing.update((24,25,26))
         if int(r[24] or 0)+int(r[25] or 0)!=int(r[26] or 0):
-            missing.update((24,25))
+            if all(r[i] for i in (24,25,26,53)) and int(r[24])+int(r[25])+int(r[53])==int(r[26]):
+                r[26] = str(int(r[24])+int(r[25]))
+            else:
+                missing.update((24,25))
         for made,attempts in ((16,15),(19,18),(22,21)):
             if int(r[made] or 0)>int(r[attempts] or 0):
                 missing.add(attempts)
@@ -118,6 +121,12 @@ def participation(folder, pairs, meta):
     # Moore's 2021–22 export leaves comments blank even for listed DNPs.
     # Require an independent explicit status before ignoring such a row.
     documented = set()
+    evidence = DATA/'absences.json'
+    if evidence.exists():
+        for pid, packed in json.loads(evidence.read_text())['logs'].items():
+            for gid, tm in json.loads(gzip.decompress(base64.b64decode(packed))):
+                if gid in pairs:
+                    documented.add((gid, tm, int(pid)))
     with (folder/'player_boxscores_2022.csv').open(encoding='utf-8-sig', newline='') as f:
         for r in csv.DictReader(f):
             if not r['minutes'] and OUT.match(r['comment']):
@@ -133,11 +142,12 @@ def participation(folder, pairs, meta):
         if [int(r[4][:10].replace('-','')),gid,team(*r[5:7]),team(*r[7:9]),home]!=box[:5]:
             sums['bad'] = True
             continue
-        if not float(r[15] or 0) and OUT.match(r[37].strip()) and not any(float(x or 0) for x in r[16:35]):
+        minutes = source_minutes(r[15])
+        if not minutes and OUT.match(r[37].strip()) and not any(float(x or 0) for x in r[16:35]):
             if gid//10**7==5:
                 missed[pid].append([gid,box[2]])
             continue
-        if not r[15] and not any(float(x or 0) for x in r[16:35]):
+        if minutes is None and not any(float(x or 0) for x in r[16:35]):
             if (gid,box[2],pid) not in documented:
                 sums['bad'] = True
             continue
@@ -148,7 +158,9 @@ def participation(folder, pairs, meta):
         else:
             ids[key].remove(pid)
         sums['players'] += 1
-        minutes = float(r[15] or 0)
+        if minutes is None:
+            sums['bad'] = True
+            continue
         if 20241001<=box[0]<=20260630 and len(r[15].partition('.')[2])<=2:
             minutes = int(minutes)+round(minutes%1*100)/60
         sums['minutes'] += minutes

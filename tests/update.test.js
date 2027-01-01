@@ -76,3 +76,16 @@ test('a refreshed appearance takes precedence over a conflicting absence report'
   assert.equal(played.length,1);
   assert.equal(Stats.select([[20261229,22600470,10,8,1]],{absent:1629029,side:'teammate',type:'regular'},{played,missed}).length,0);
 });
+
+test('Moore blank clocks are unknown, recorded zeros survive and a DNP cannot erase a populated box',()=>{
+  global.Periods=Periods;
+  const U=require('../updates');
+  for (const [minutes,expected] of [['',null],[' ',null],[null,null],['N/A',null],['0',0],['5.1',306]]) {
+    const row=newest.split(',');
+    row[15]=minutes;
+    row[37]='DNP - Coach';
+    const g=U.moore({PlayerStatistics:[row]})[22600470];
+    assert.equal(g.sides[1].full[0][0],expected);
+    assert.equal(g.sides[1].out[1629029],undefined);
+  }
+});

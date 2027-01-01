@@ -429,6 +429,17 @@ const disk=process.env.COURTLOG_FILE;
     await page.waitForSelector('#rows a[href="#game/0022600118"]');
     console.log('Data Center, older season, skipped games, direct diagnostics and recovered quarters OK');
     console.log('Period selector, history, combined conditions, game links and CSV OK');
+    await page.fill('#input','Jett Howard regular season last 45 games');
+    await page.press('#input','Enter');
+    await page.waitForSelector('#rows a[href="#game/0022600142"]');
+    const [recovered]=await Promise.all([page.waitForEvent('download'),page.click('#export')]);
+    const restoredCsv=fs.readFileSync(await recovered.path(),'utf8').trim().split(/\r?\n/);
+    assert.equal(restoredCsv.filter(line=>line.includes('10/28/2026')).length,1);
+    assert.equal(restoredCsv.find(line=>line.includes('10/28/2026')).split(',')[6],'"3"');
+    const mins=await page.evaluate(()=>rows.map(r=>r.raw[5]));
+    const sum=mins.reduce((a,b)=>a+b,0)/60;
+    assert.equal(restoredCsv.at(-1).split(',')[6],'"'+Math.round(sum)+'"');
+    assert.equal(restoredCsv.at(-2).split(',')[6],'"'+(sum/mins.length).toFixed(1)+'"');
     assert.deepEqual(errors,[]);
     console.log('Matchups, absences, typed and suggested queries, controls, history, empty logs, filtered CSV and mobile sticky name OK');
   }finally{await browser.close()}

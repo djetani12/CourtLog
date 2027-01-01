@@ -108,7 +108,9 @@ Click a player or team date, or a team result. A normal new-tab link such as `Co
 
 ## Data and updates
 
-The supplied player archive includes 1,459,397 appearances by 4,971 players through December 29, 2026. The oldest records start in 1946. Coverage varies by era. Historical records can be incomplete, including entire games and categories that weren't tracked. Early seasons may have missing values encoded as zeros by the provider. A dash marks unavailable stats where identifiable, or shooting percentages with no attempts.
+See the [full-game accuracy audit and recovery policy](docs/DATA_GUIDE.md#full-game-reconciliation) for corrected clocks, participation, team rebounds, plus/minus and remaining source disagreements. Data Center separates these from supplementary quarter gaps.
+
+The supplied player archive includes 1,459,403 appearances by 4,971 players through December 29, 2026. The oldest records start in 1946. Coverage varies by era. Historical records can be incomplete, including entire games and categories that weren't tracked. Early seasons may have missing values encoded as zeros by the provider. A dash marks unavailable stats where identifiable, or shooting percentages with no attempts.
 
 **Double-click as before.** Online, every view (including a direct game link) checks when due. Leave a tab open to check roughly every 15 minutes during scheduled NBA windows, hourly with recent gaps, otherwise every three hours. Browsers may suspend hidden tabs. Nothing runs with the file closed. On reopening, CourtLog checks intervening seasons, revisits the last seven days for late finals and corrections, and retries older unresolved games. It uses Eastern game dates, not your computer's calendar day. No helper, background service, key, account or recurring rebuild is required.
 

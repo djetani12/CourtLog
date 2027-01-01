@@ -112,6 +112,30 @@ const idle=page=>page.waitForFunction(()=>Archive.status().attempt && !updating)
     assert.deepEqual(await inspect(),['Test Player9000001',4,f.id,-1,9,1,1]);
     assert.match(await a.textContent('#updateStatus'),/Offline/);
     assert.ok(await a.evaluate(()=>Archive.status().history.some(e=>e.mode==='Game 0022609001' && e.repaired===1)));
+    // A cache written at the same through date by the previous HTML must
+    // not mask the restored player or delete unrelated synced games.
+    await a.evaluate(async()=>{
+      const g=await Archive.game(22600142), s=g.sides[1], j=s.ids.indexOf(1641724);
+      g.snapshot=20261229;
+      s.ids.splice(j,1);s.full.splice(j,1);s.out[1641724]='DNP';s.complete=0;
+      g.sides[0].full[0][0]=0;
+      const db=await new Promise(resolve=>{
+        const r=indexedDB.open('courtlog');r.onsuccess=()=>resolve(r.result);
+      });
+      await new Promise((resolve,reject)=>{
+        const tx=db.transaction('updates','readwrite');
+        tx.objectStore('updates').put(g,'game:2:'+g.id);
+        tx.oncomplete=resolve;tx.onabort=reject;
+      });
+      db.close();
+    });
+    await a.reload();
+    await a.waitForSelector('#homepage');
+    assert.ok(await a.evaluate(async()=>{
+      const g=await Archive.game(22600142);
+      return g.sides[0].full[0][0]>0 && g.sides[1].ids.includes(1641724) && !g.sides[1].out[1641724];
+    }));
+    assert.deepEqual(await inspect(),['Test Player9000001',4,f.id,-1,9,1,1]);
     await context.close();
     for (const denied of [true,false]) {
       const restricted=await browser.newContext({offline:true});

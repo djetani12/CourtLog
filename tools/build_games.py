@@ -9,7 +9,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from build_absences import OUT
-from build_data import compact
+from build_data import compact, source_minutes
 from build_teams import DATA, records, schedule
 from game_events import extras, recent, rotations, apply_rotations
 
@@ -108,10 +108,10 @@ def moore(folder, games):
         pid = int(r[2])
         if s['tid']!=r[35] or g['date']!=int(r[4][:10].replace('-','')):
             continue
-        if gid//10**7==5 and (float(r[15] or 0) or any(float(x or 0) for x in r[16:35])):
-            minutes = float(r[15] or 0)
+        if gid//10**7==5 and (source_minutes(r[15]) or any(float(x or 0) for x in r[16:35])):
+            minutes = source_minutes(r[15])
             clock = 20241001<=g['date']<=20260630 and len(r[15].partition('.')[2])<=2
-            seconds = int(minutes)*60+round(minutes%1*(100 if clock else 60))
+            seconds = None if minutes is None else int(minutes)*60+round(minutes%1*(100 if clock else 60))
             s['ids'][pid] = [seconds]+[int(float(r[i])) if r[i] else None
                 for i in (16,31,17,19,18,21,20,24,23,27,26,30,29,33,32,34)]
             g.setdefault('names',{})[pid] = ' '.join(r[:2])
@@ -205,8 +205,11 @@ def lineups(cache, games):
                     continue
                 for s in games[gid]['sides']:
                     if s['tid']==r['team_id'] and pid in s['out']:
+                        s['inactive'] = True
                         if s['out'][pid]=='Did not play / inactive':
                             s['out'][pid] = 'Inactive'
+                        else:
+                            s.setdefault('reportedInactive', []).append(pid)
                         if r['jersey_num'].strip().isdigit():
                             games[gid].setdefault('jersey',{})[pid] = r['jersey_num'].strip()
 
@@ -356,7 +359,12 @@ def repair(plays, rotations_file, *ids):
 
 
 if __name__=='__main__':
-    if sys.argv[1] == '--repair':
+    if sys.argv[1] == '--reconcile':
+        import subprocess
+        from recent import build as build_recent
+        subprocess.run(['node', 'tools/reconcile.cjs', sys.argv[2], sys.argv[3], '--write'], check=True)
+        build_recent()
+    elif sys.argv[1] == '--repair':
         repair(*sys.argv[2:])
     else:
         build(Path(sys.argv[1]),Path(sys.argv[2]))

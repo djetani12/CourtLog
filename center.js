@@ -9,8 +9,8 @@ const Coverage=(()=>{
   function pack(g) {
     return [g.id,g.date,+!!g.partial,+!!g.lines,...g.sides.map(s=>[
       s.team,+!!s.complete+2*(s.starts.length===5)+4*!!(s.inactive || Object.values(s.out).includes('Inactive'))+
-        8*!!(s.periods && s.periods.length===g.lines?.[0].length)+16*!!s.ids.length,
-      s.periods?.flat().reduce((m,r)=>m|mask(r),0)||0,s.full.reduce((m,r)=>m|mask(r),0)
+        8*!!(s.periods && s.periods.length===g.lines?.[0].length)+16*!!s.ids.length+32*!!Object.keys(s.out).length,
+      s.periods?.flat().reduce((m,r)=>m|mask(r),0)||0,s.full.reduce((m,r)=>m|mask(r),0),s.conflicts?.reduce((m,i)=>m|(1<<i),0)||0
     ])];
   }
   function diagnose(row,today,game,attempt) {
@@ -18,30 +18,33 @@ const Coverage=(()=>{
     const teams=sides.map(s=>s[0]), gaps=new Set();
     const stage=date>today || game?.scheduled && date===today?'Scheduled':game?.live?'In progress':
       partial && !sides.some(s=>s[1]&16)?'Awaiting confirmation':'';
-    const details=sides.map(([,flags,period,full],h)=>{
+    const details=sides.map(([,flags,period,full,conflicts],h)=>{
       const issues=[];
       function issue(label,specific=label) {gaps.add(label);issues.push(specific);}
       if (partial) {issue('Final score');issue('Team boxes');}
-      if (!(flags&16) || modern && !(flags&1)) issue('Player boxes','Player box incomplete or unverified');
+      if (!(flags&16) || modern && !(flags&1)) issue('Player boxes',flags&16?'Participant verification incomplete':'Full-game player box missing');
       if (modern) {
         if (!lines) issue('Period scores','Quarter / OT scores');
         if (!(flags&2)) issue('Starters');
         if (!(flags&8)) issue('Individual quarters');
         if (period) issue('Period fields','Period: '+labels(period));
         if (full) issue('Player fields','Full game: '+labels(full));
-        if (!(flags&4)) issue('Inactive reports','No confirmed official inactive list');
+        if (!(flags&4)) issue('Inactive reports','No confirmed official inactive list'+
+          (flags&32?' · Individual absence evidence available':''));
+        if (conflicts) issue('Source conflicts','Full-game sources disagree: '+labels(conflicts));
       }
       if (game && !partial && !game.sides[h].total) issue('Team boxes');
       return issues;
     });
-    const reason=stage || (gaps.size?(attempt?.result || game?.periodReason || (!modern?'Historical archive is partial':'')):'');
-    const status=stage || (!gaps.size?(modern?'Complete and verified':'Historically unsupported'):
+    const conflictOnly=gaps.size===1 && gaps.has('Source conflicts');
+    const reason=stage || (conflictOnly?'Published boxes differ; retained verified full-game values':gaps.size?(attempt?.result || game?.periodReason || (!modern?'Historical archive is partial':'')):'');
+    const status=stage || (conflictOnly?'Source conflicts':!gaps.size?(modern?'Complete and verified':'Historically unsupported'):
       /unavailable|download|fetch|HTTP|timeout/i.test(reason)?'Source unavailable':
       /validation|conflict|mismatch|unresolved|invalid|outside|disagree/i.test(reason)?'Validation failed':
       /awaiting|no published|no additional/i.test(reason)?'Awaiting publication':
       gaps.has('Individual quarters') || partial?'Missing locally':'Partial coverage');
     return {id,date,teams,details,status,gaps:stage?[]:[...gaps],stage,partial,modern,
-      retry:modern && date>=20000901 && !stage && !!gaps.size && teams.every(t=>t<30),
+      retry:modern && date>=20000901 && !stage && [...gaps].some(k=>k!=='Source conflicts') && teams.every(t=>t<30),
       reason:stage || reason || (gaps.size?'Unknown cause':status),time:attempt?.time};
   }
   return {pack,diagnose,year,mask,labels};
@@ -78,8 +81,8 @@ const Center=(()=>{
       $('gapYear').add(new Option((y-1)+'–'+String(y).slice(-2),y,y===year,y===year));
     }
     Archive.teams.map(([code,n],i)=>[code,n,i]).sort().forEach(([code,n,i])=>$('gapTeam').add(new Option(code+' · '+n,i)));
-    $('gapType').innerHTML=options(['All categories','Individual quarters','Period fields','Player fields','Player boxes','Team boxes','Final score','Period scores','Starters','Inactive reports']);
-    $('gapState').innerHTML=options(['Incomplete games','All games','Retry supported','Missing locally','Partial coverage','Validation failed',
+    $('gapType').innerHTML=options(['All categories','Individual quarters','Period fields','Player fields','Player boxes','Team boxes','Final score','Period scores','Starters','Inactive reports','Source conflicts']);
+    $('gapState').innerHTML=options(['Incomplete games','All games','Source conflicts','Retry supported','Missing locally','Partial coverage','Validation failed',
       'Source unavailable','Unknown cause','Awaiting publication','Complete and verified','Scheduled','In progress','Awaiting confirmation','Historically unsupported']);
     $('gapYear').onchange=()=>{
       if (/^\d+$/.test($('gapPlayer').value)) {
@@ -150,7 +153,9 @@ const Center=(()=>{
       const counts=new Map();
       for (const r of records) for (const k of r.gaps) counts.set(k,(counts.get(k)||0)+1);
       const count=fn=>records.filter(fn).length;
-      $('gapCounts').innerHTML='<strong>'+records.length+' games · '+count(r=>!r.partial && r.gaps.length)+' incomplete finals</strong> · '+
+      $('gapCounts').innerHTML='<strong>'+records.length+' games · '+count(r=>!r.partial && r.gaps.some(k=>k!=='Source conflicts'))+' incomplete finals</strong> · '+
+        count(r=>r.gaps.some(k=>['Player boxes','Player fields','Team boxes','Final score'].includes(k)))+' with full-game gaps · '+
+        count(r=>r.gaps.length && r.gaps.every(k=>['Period fields','Period scores','Individual quarters'].includes(k)))+' quarter-only · '+
         count(r=>r.status==='Scheduled')+' scheduled · '+count(r=>r.status==='In progress')+' in progress · '+
         count(r=>r.status==='Awaiting confirmation')+' awaiting confirmation · '+count(r=>r.partial && !r.stage)+' missing finals'+
         '<div>'+[...counts].map(([k,n])=>'<button type="button" data-kind="'+k+'">'+k+' <b>'+n+'</b></button>').join('')+'</div>'+
@@ -177,7 +182,7 @@ const Center=(()=>{
     const matches=records.filter(r=>(!team || r.teams.includes(+team)) && (!playerIDs || playerIDs.has(r.id)) &&
       (!/^\d+$/.test(id) || r.id===+id) && (!first || r.date>=first) && (!last || r.date<=last) &&
       (!$('gapType').selectedIndex || r.gaps.includes(type)) &&
-      (status==='All games' || status===r.status || status===r.reason || status==='Incomplete games' && r.gaps.length || status==='Retry supported' && r.retry));
+      (status==='All games' || status===r.status || status===r.reason || status==='Incomplete games' && r.gaps.some(k=>k!=='Source conflicts') || status==='Retry supported' && r.retry));
     $('scanStatus').textContent=matches.length+' matching games · showing '+Math.min(matches.length,limit)+
       (playerIDs?' · recorded appearances only':'')+'. Counts above cover the whole season; categories overlap.';
     const opened=new Set([...$('gapList').querySelectorAll('details[open]')].map(el=>el.dataset.id));
@@ -191,7 +196,7 @@ const Center=(()=>{
         (!stage && facts.length?'<p>Available: '+facts.join(', ')+'.</p>':'')+
         (stage?'':teams.map((t,h)=>'<p><b>'+esc(name(t))+'</b> · '+esc(details[h].join(' · ')||(r.modern?'All checks passed':'Recorded boxes only'))+'</p>').join(''))+
         '</details><small>'+esc(status+(reason===status?'':' · '+reason))+(r.time?' · Tried '+time(r.time):'')+'</small></div>'+
-        (retry?'<button class="control" data-retry="'+id+'">Retry this game</button>':'<small>'+(gaps.length?'Retry unsupported':'')+'</small>')+'</article>';
+        (retry?'<button class="control" data-retry="'+id+'">Retry this game</button>':'<small>'+(gaps.length && status!=='Source conflicts'?'Retry unsupported':'')+'</small>')+'</article>';
     }).join('');
     $('moreGaps').hidden=matches.length<=limit;
     controls();

@@ -4,6 +4,7 @@ import base64
 import csv
 import gzip
 import itertools
+import math
 import json
 import sys
 from collections import defaultdict
@@ -90,6 +91,14 @@ def load_bios(bios, names):
     return info
 
 
+def source_minutes(value):
+    try:
+        minutes = float(value)
+    except (ValueError, TypeError):
+        return None
+    return minutes if math.isfinite(minutes) and minutes >= 0 else None
+
+
 def parse_rows(rows):
     # Some seasons use M.SS (e.g. 31.4 = 31:40). Newer data is decimal minutes.
     rows = [r for r in rows if r[4] and r[3].zfill(10)[2] in '24']
@@ -115,15 +124,13 @@ def parse_rows(rows):
     for r in rows:
         if not r[2]:
             continue
-        minutes = float(r[15] or 0)
-        if not minutes and r[37].strip().upper().startswith(('DNP','DND','NWT','INACTIVE')):
-            continue
-        # An explicit zero with no comment can be a sub-minute appearance in rounded seasons.
-        if not minutes and date >= 20241001 and not any(float(k or 0) for k in r[16:35]):
-            continue
-        if not r[15] and not any(float(k or 0) for k in r[16:35]):
-            continue
-        seconds = int(minutes)*60 + round(minutes % 1 * (100 if clock else 60))
+        minutes = source_minutes(r[15])
+        # A comment cannot erase a recorded clock or a statistical event.
+        # An all-zero explicit clock can mean a sub-minute game in rounded eras.
+        if not minutes and not any(float(k or 0) for k in r[16:35]):
+            if minutes is None or date >= 20241001 or r[37].strip().upper().startswith(('DNP','DND','NWT','INACTIVE')):
+                continue
+        seconds = None if minutes is None else int(minutes)*60 + round(minutes % 1 * (100 if clock else 60))
         team = indices[r[5]+' '+r[6]]
         opp = indices[r[7]+' '+r[8]]
         stats = [None if j in missing or not r[j] else int(float(r[j]))

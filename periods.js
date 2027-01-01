@@ -1,7 +1,8 @@
 // SportsDataverse's possession annotations give the opening ten, not a
 // reliable lineup after every action. Replay explicit substitutions in order.
 const Periods = (() => {
-  const plain = s => String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+  const plain = s => String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+    .replace(/đ/g,'d').replace(/ø/g,'o').replace(/ł/g,'l').replace(/[^a-z0-9]/g,'');
   const sum = (rows,i) => rows.reduce((n,r)=>n+r[i],0);
   const length = q => q<=4 ? 720 : 300;
 
@@ -193,9 +194,24 @@ const Periods = (() => {
     }
     sides.forEach((s,h)=>s.ids.forEach(p=>{
       side.set(p,h);
-      alias(p,game.names?.[p]?.split(' ').at(-1));
-      const parts=game.names?.[p]?.split(' ');
-      if (parts?.length>1) alias(p,parts[0][0]+'. '+parts.at(-1));
+      // Only index aliases for an identified participant on this side.
+      // Sets keep collisions ambiguous; never create a player from text.
+      const name=game.names?.[p]?.trim();
+      if (!name) return;
+      alias(p,name);
+      const parts=name.split(/\s+/);
+      const suffix=/^(jr|sr|ii|iii|iv|v|vi)\.?$/i.test(parts.at(-1))?parts.pop():'';
+      if (parts.length<2) return;
+      const first=parts.shift(), family=parts.join(' ');
+      for (const last of new Set([family,parts.at(-1)])) {
+        for (const tail of new Set(['',suffix])) {
+          alias(p,last+tail);
+          alias(p,first+last+tail);
+          alias(p,first[0]+last+tail);
+          alias(p,last+tail+first);
+          alias(p,last+first+tail);
+        }
+      }
     }));
     for (const r of events) alias(Number(r.person_id),r.player_name);
     const box=[], lines=[[],[]], fouls=[[0,0],[0,0]];

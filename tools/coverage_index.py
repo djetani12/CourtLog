@@ -29,9 +29,9 @@ def build():
                 for h, s in enumerate(game['sides']):
                     periods = s.get('periods', [])
                     flags = (int(bool(s['complete'])) + 2 * (len(s['starts']) == 5)
-                             + 4 * ('Inactive' in s['out'].values())
+                             + 4 * bool(s.get('inactive') or 'Inactive' in s['out'].values())
                              + 8 * bool(periods and len(periods) == len(game['lines'][h]))
-                             + 16 * bool(s['ids']))
+                             + 16 * bool(s['ids']) + 32 * bool(s['out']))
                     unknown = 0
                     for period in periods:
                         for row in period:
@@ -40,7 +40,10 @@ def build():
                     full = fields.get((gid, h), 0)
                     for row in s.get('full', []):
                         full |= mask(row)
-                    sides.append([s['team'], flags, unknown, full])
+                    side = [s['team'], flags, unknown, full]
+                    if s.get('conflicts'):
+                        side.append(sum(1 << i for i in s['conflicts']))
+                    sides.append(side)
                 seasons[start+1].append([gid, game['date'], int(bool(game.get('partial'))),
                                          int(bool(game.get('lines'))), *sides])
     data = {year: base64.b64encode(gzip.compress(compact(sorted(rows)).encode(), mtime=0)).decode()

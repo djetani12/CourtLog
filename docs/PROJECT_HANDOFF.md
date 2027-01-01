@@ -17,10 +17,11 @@ CourtLog is a personal NBA research tool for asking repeated game-log questions 
 | 6.1. Update reliability | Verified opening substitutions, initial-aware aliases, field-level retry, regular-season scoreboard records and separate counts for incomplete finals and unconfirmed games. |
 | 6.2. Supplementary updates | Per-game NBA JSON, ESPN web final checks, exact clock and stint reconciliation, rotation and inactive coverage dates. |
 | 7. Data Center | Season diagnostics, search-specific gaps, individual game retries, bounded update history and verified stint scoring corrections. See [recovery notes](DATA_GUIDE.md#coverage-diagnostics-and-recovery). |
+| 7.1. Full-game accuracy | [Bounded audit and rebuild](DATA_GUIDE.md#full-game-reconciliation). 490 finals, 10,800 appearances in 2026–27 through Dec 29. One unresolved participant box, five missing official lists and 22 provider disputes. Keep corrected clocks, rebounds and verified rotation margins when rebuilding. |
 
 ### Dated checks, not live guarantees
 
-The December 29, 2026 archive was documented with 1,459,397 base appearances, 4,971 players, 71,823 paired team finals and 71,891 game IDs. Individual periods on both sides were available for 38,202 games. History reaches 1946, but period and absence evidence starts in 1996–97 and remains partial. Older zeros may be placeholders. The recorded Lakers last-25 comparison was 19–6 overall and 16–9 when filtering home **before** taking 25. The Houston example had 18 player turnovers plus one team turnover. These are historical checks, not a claim that tests have run on a new checkout. See [coverage and sources](DATA_GUIDE.md) and [user examples](../README.md).
+The December 29, 2026 archive was documented with 1,459,403 base appearances, 4,971 players, 71,823 paired team finals and 71,891 game IDs. Individual periods on both sides were available for 38,202 games. History reaches 1946, but period and absence evidence starts in 1996–97 and remains partial. Older zeros may be placeholders. The recorded Lakers last-25 comparison was 19–6 overall and 16–9 when filtering home **before** taking 25. The Houston example had 18 player turnovers plus one team turnover. These are historical checks, not a claim that tests have run on a new checkout. See [coverage and sources](DATA_GUIDE.md) and [user examples](../README.md).
 
 ## First session
 

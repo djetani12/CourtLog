@@ -47,7 +47,7 @@ def build():
             gid = int(key)
             if gid not in games or not all(s.get('complete') for s in g['sides']):
                 continue
-            if any('Inactive' in s['out'].values() for s in g['sides']):
+            if any(s.get('inactive') or 'Inactive' in s['out'].values() for s in g['sides']):
                 roster = max(roster, g['date'])
             if g.get('verifiedRotation'):
                 rotations = max(rotations, g['date'])
